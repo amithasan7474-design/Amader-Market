@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Bell,
@@ -48,7 +48,11 @@ import {
   getVariationDisplayLabel,
   isMainSuperAdminAccount,
 } from '../utils/i18n';
-import { orderContainsWifiCard } from '../services/wifiCardService';
+import {
+  formatRemainingExpiryText,
+  getWifiCardExpiryTimestamp,
+  orderContainsWifiCard,
+} from '../services/wifiCardService';
 import { downloadSingleIndexHtml } from '../utils/singleFileDownload';
 import { uploadImageFile } from '../utils/imageUpload';
 import { RoleAvatar, RoleBadge } from './RoleBadge';
@@ -80,9 +84,17 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   onMarkNotificationRead,
   onNotify,
 }) => {
+  const confirm = useConfirm();
   const [selectedOrder, setSelectedOrder] = useState<OrderItem | null>(null);
   const [orderTab, setOrderTab] = useState<'all' | 'wifi_card'>('all');
   const [copiedCodeKey, setCopiedCodeKey] = useState<string>('');
+  const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
 
   if (!currentUserUid) {
     return (
@@ -104,9 +116,42 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     );
   }
 
-  const myOrders = orders.filter((o) => o.userId === currentUserUid);
+  const myOrders = orders.filter((o) => o.userId === currentUserUid && !o.hiddenFromBuyer);
   const wifiCardOrders = myOrders.filter((o) => orderContainsWifiCard(o, houses));
   const visibleOrders = orderTab === 'wifi_card' ? wifiCardOrders : myOrders;
+
+  const handleDeleteOrderFromHistory = async (o: OrderItem) => {
+    const ok = await confirm({
+      title: lang === 'bn' ? 'অর্ডার হিস্টোরি ডিলিট করবেন?' : 'Delete Order from History?',
+      message:
+        lang === 'bn'
+          ? `আপনি কি এই অর্ডারটি (${o.productTitle || `#${o.orderId.slice(-6)}`}) আপনার অর্ডার তালিকা থেকে ডিলিট করতে চান?`
+          : `Are you sure you want to remove "${o.productTitle || `#${o.orderId.slice(-6)}`}" from your order history?`,
+      tone: 'danger',
+    });
+    if (!ok) return;
+    setDeletingOrderId(o.orderId);
+    try {
+      await update(ref(db, `orders/${o.orderId}`), {
+        hiddenFromBuyer: true,
+        buyerDeletedAt: Date.now(),
+      });
+      if (selectedOrder?.orderId === o.orderId) {
+        setSelectedOrder(null);
+      }
+      onNotify?.(
+        lang === 'bn' ? 'অর্ডার হিস্টোরি থেকে ডিলিট হয়েছে।' : 'Order deleted from your history.',
+        'info'
+      );
+    } catch {
+      onNotify?.(
+        lang === 'bn' ? 'অর্ডার ডিলিট করতে সমস্যা হয়েছে।' : 'Failed to delete order.',
+        'error'
+      );
+    } finally {
+      setDeletingOrderId(null);
+    }
+  };
 
   const copyCardCode = async (codeText: string, keyId: string, label?: string) => {
     try {
@@ -227,10 +272,15 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                 : 'Order');
             const isDelivered = o.status === 'Delivered';
             const isWifiOrder = orderContainsWifiCard(o, houses);
-            const unlockedCodes =
+            const rawUnlockedCodes =
               isWifiOrder && o.paymentVerified && Array.isArray(o.assignedCardCodes)
                 ? o.assignedCardCodes
                 : [];
+            const cardExpiresAt = isWifiOrder ? getWifiCardExpiryTimestamp(o, houses) : null;
+            const isCardExpired = Boolean(
+              rawUnlockedCodes.length > 0 && cardExpiresAt && nowTick >= cardExpiresAt
+            );
+            const unlockedCodes = isCardExpired ? [] : rawUnlockedCodes;
             const cardValidity = o.cardValidity || product?.data?.offerValidity;
             const cardDataDetails = o.wifiCardDataDetails || product?.data?.wifiCardDataDetails;
 
@@ -307,8 +357,8 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    <div className="font-display font-bold text-base text-emerald-800 dark:text-amber-400 tabular-nums">
+                  <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+                    <div className="font-display font-bold text-base text-emerald-800 dark:text-amber-400 tabular-nums mr-1">
                       {formatBDT(o.totalPrice)}
                     </div>
                     {product && (
@@ -327,6 +377,20 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                     >
                       <Printer className="w-3.5 h-3.5" />
                       <span>{lang === 'bn' ? 'রসিদ' : 'Receipt'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingOrderId === o.orderId}
+                      onClick={() => handleDeleteOrderFromHistory(o)}
+                      aria-label={lang === 'bn' ? 'অর্ডার ডিলিট করুন' : 'Delete Order'}
+                      className="min-h-[38px] px-3 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50 transition-colors"
+                    >
+                      {deletingOrderId === o.orderId ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>{lang === 'bn' ? 'ডিলিট' : 'Delete'}</span>
                     </button>
                   </div>
                 </div>
@@ -349,16 +413,44 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                       </div>
                     )}
 
-                    {unlockedCodes.length > 0 ? (
+                    {isCardExpired ? (
+                      <div className="p-3.5 rounded-xl bg-slate-100 dark:bg-slate-900/50 border border-slate-300 dark:border-slate-700 space-y-1">
+                        <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                          <Clock className="w-4 h-4 text-rose-500 shrink-0" />
+                          <span>
+                            {lang === 'bn'
+                              ? `কার্ডের মেয়াদ শেষ${cardValidity ? ` (${cardValidity})` : ''}!`
+                              : `Card Validity Expired${cardValidity ? ` (${cardValidity})` : ''}!`}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {lang === 'bn'
+                            ? 'নির্ধারিত মেয়াদ পূর্ণ হয়ে যাওয়ায় কার্ড কোডটি স্বয়ংক্রিয়ভাবে রিমুভ হয়ে গেছে। প্রয়োজনে নতুন কার্ড অর্ডার করুন অথবা রিসিট ডিলিট করতে পারবেন।'
+                            : 'The unlock period for this card has ended and the code has automatically expired.'}
+                        </p>
+                      </div>
+                    ) : unlockedCodes.length > 0 ? (
                       <div className="p-3.5 rounded-xl bg-cyan-50/90 dark:bg-cyan-950/35 border border-cyan-300 dark:border-cyan-800 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-900 dark:text-cyan-200">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                            <span>
-                              {lang === 'bn'
-                                ? `পেমেন্ট যাচাই সম্পন্ন! আপনার কার্ড কোড (${unlockedCodes.length}টি)`
-                                : `Payment Verified! Your Card Code(s) (${unlockedCodes.length})`}
-                            </span>
+                          <div className="space-y-0.5">
+                            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-900 dark:text-cyan-200">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                              <span>
+                                {lang === 'bn'
+                                  ? `পেমেন্ট যাচাই সম্পন্ন! আপনার কার্ড কোড (${unlockedCodes.length}টি)`
+                                  : `Payment Verified! Your Card Code(s) (${unlockedCodes.length})`}
+                              </span>
+                            </div>
+                            {cardExpiresAt && (
+                              <div className="text-[11px] font-semibold text-emerald-800 dark:text-amber-300 flex flex-wrap items-center gap-1.5">
+                                <Clock className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {lang === 'bn'
+                                    ? `কার্ড আনলক থাকবে: ${formatRemainingExpiryText(cardExpiresAt, lang, nowTick)} (${formatDateShort(cardExpiresAt, lang)} পর্যন্ত)`
+                                    : `Unlocked for: ${formatRemainingExpiryText(cardExpiresAt, lang, nowTick)} (until ${formatDateShort(cardExpiresAt, lang)})`}
+                                </span>
+                              </div>
+                            )}
                           </div>
                           {unlockedCodes.length > 1 && (
                             <button

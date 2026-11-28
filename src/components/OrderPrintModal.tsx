@@ -14,6 +14,11 @@ import {
   resolveBrandLogo,
   resolveFooterSubtitle,
 } from '../utils/i18n';
+import {
+  formatRemainingExpiryText,
+  getWifiCardExpiryTimestamp,
+  isWifiCardOrderExpired,
+} from '../services/wifiCardService';
 
 export interface ResolvedOrderLineItem {
   title: string;
@@ -142,18 +147,35 @@ export function buildOrderFullCopyText(
   }
   lines.push(lang === 'bn' ? `💰 সর্বমোট: ৳${order.totalPrice}` : `💰 Grand Total: ৳${order.totalPrice}`);
   if (order.paymentVerified && order.assignedCardCodes && order.assignedCardCodes.length > 0) {
+    const expiresAt = getWifiCardExpiryTimestamp(order, houses);
+    const expired = isWifiCardOrderExpired(order, houses);
     lines.push('────────────────────────');
-    lines.push(lang === 'bn' ? '📶 Wi-Fi Bazar Card কোড:' : '📶 Wi-Fi Bazar Card Code(s):');
-    order.assignedCardCodes.forEach((code, idx) => {
-      lines.push(order.assignedCardCodes!.length > 1 ? `   ${idx + 1}. ${code}` : `   ${code}`);
-    });
-    if (order.cardValidity) {
-      lines.push(lang === 'bn' ? `⏳ মেয়াদ: ${order.cardValidity}` : `⏳ Validity: ${order.cardValidity}`);
-    }
-    if (order.wifiCardDataDetails) {
+    if (expired) {
       lines.push(
-        lang === 'bn' ? `📊 প্যাকেজ: ${order.wifiCardDataDetails}` : `📊 Package: ${order.wifiCardDataDetails}`
+        lang === 'bn'
+          ? `⌛ Wi-Fi Bazar Card: মেয়াদ শেষ${order.cardValidity ? ` (${order.cardValidity})` : ''} — কোড মেয়াদোত্তীর্ণ।`
+          : `⌛ Wi-Fi Bazar Card: Expired${order.cardValidity ? ` (${order.cardValidity})` : ''}.`
       );
+    } else {
+      lines.push(lang === 'bn' ? '📶 Wi-Fi Bazar Card কোড:' : '📶 Wi-Fi Bazar Card Code(s):');
+      order.assignedCardCodes.forEach((code, idx) => {
+        lines.push(order.assignedCardCodes!.length > 1 ? `   ${idx + 1}. ${code}` : `   ${code}`);
+      });
+      if (order.cardValidity) {
+        lines.push(lang === 'bn' ? `⏳ মেয়াদ: ${order.cardValidity}` : `⏳ Validity: ${order.cardValidity}`);
+      }
+      if (expiresAt) {
+        lines.push(
+          lang === 'bn'
+            ? `🔓 আনলক থাকবে: ${formatDateShort(expiresAt, lang)} পর্যন্ত`
+            : `🔓 Unlocked until: ${formatDateShort(expiresAt, lang)}`
+        );
+      }
+      if (order.wifiCardDataDetails) {
+        lines.push(
+          lang === 'bn' ? `📊 প্যাকেজ: ${order.wifiCardDataDetails}` : `📊 Package: ${order.wifiCardDataDetails}`
+        );
+      }
     }
   }
   return lines.join('\n');
@@ -486,66 +508,88 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
             </div>
           </div>
 
-          {order.paymentVerified && order.assignedCardCodes && order.assignedCardCodes.length > 0 && (
-            <div className="p-4 rounded-xl bg-cyan-50/80 dark:bg-cyan-950/35 border border-cyan-300 dark:border-cyan-800 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-bold text-cyan-900 dark:text-cyan-200">
-                  📶 {lang === 'bn' ? 'আপনার Wi-Fi Bazar Card কোড' : 'Your Wi-Fi Bazar Card Code(s)'}
+          {order.paymentVerified && order.assignedCardCodes && order.assignedCardCodes.length > 0 && (() => {
+            const cardExpiresAt = getWifiCardExpiryTimestamp(order, houses);
+            const cardExpired = Boolean(cardExpiresAt && Date.now() >= cardExpiresAt);
+            if (cardExpired) {
+              return (
+                <div className="p-4 rounded-xl bg-slate-100 dark:bg-slate-900/60 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  ⌛{' '}
+                  {lang === 'bn'
+                    ? `কার্ডের মেয়াদ শেষ${order.cardValidity ? ` (${order.cardValidity})` : ''} — নির্ধারিত মেয়াদ শেষ হওয়ায় কার্ড কোড অটোমেটিক রিমুভ হয়ে গেছে।`
+                    : `Card Expired${order.cardValidity ? ` (${order.cardValidity})` : ''} — Unlock period ended and code is no longer visible.`}
                 </div>
-                {order.assignedCardCodes.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyField(
-                        order.assignedCardCodes!.join('\n'),
-                        lang === 'bn' ? 'সব কার্ড কোড' : 'All card codes'
-                      )
-                    }
-                    className="no-print px-2.5 py-1 rounded-lg bg-cyan-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span>{lang === 'bn' ? 'সব কপি' : 'Copy All'}</span>
-                  </button>
-                )}
-              </div>
-              <div className="space-y-1.5">
-                {order.assignedCardCodes.map((code, idx) => (
-                  <div
-                    key={`${code}-${idx}`}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-[#071312] border border-cyan-200 dark:border-cyan-800/80"
-                  >
-                    <span className="font-mono-num font-bold text-sm tracking-wider text-slate-900 dark:text-amber-300 break-all">
-                      {code}
-                    </span>
+              );
+            }
+            return (
+              <div className="p-4 rounded-xl bg-cyan-50/80 dark:bg-cyan-950/35 border border-cyan-300 dark:border-cyan-800 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-cyan-900 dark:text-cyan-200">
+                    📶 {lang === 'bn' ? 'আপনার Wi-Fi Bazar Card কোড' : 'Your Wi-Fi Bazar Card Code(s)'}
+                  </div>
+                  {order.assignedCardCodes!.length > 1 && (
                     <button
                       type="button"
                       onClick={() =>
-                        copyField(code, lang === 'bn' ? 'কার্ড কোড' : 'Card Code')
+                        copyField(
+                          order.assignedCardCodes!.join('\n'),
+                          lang === 'bn' ? 'সব কার্ড কোড' : 'All card codes'
+                        )
                       }
-                      className="no-print px-2.5 py-1 rounded-md bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                      className="no-print px-2.5 py-1 rounded-lg bg-cyan-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
                     >
                       <Copy className="w-3 h-3" />
-                      <span>{lang === 'bn' ? 'কপি' : 'Copy'}</span>
+                      <span>{lang === 'bn' ? 'সব কপি' : 'Copy All'}</span>
                     </button>
-                  </div>
-                ))}
-              </div>
-              {(order.cardValidity || order.wifiCardDataDetails) && (
-                <div className="flex flex-wrap gap-2 text-[11px] text-cyan-900/80 dark:text-cyan-200/80">
-                  {order.cardValidity && (
-                    <span>
-                      {lang === 'bn' ? 'মেয়াদ:' : 'Validity:'} <strong>{order.cardValidity}</strong>
-                    </span>
-                  )}
-                  {order.wifiCardDataDetails && (
-                    <span>
-                      {lang === 'bn' ? 'প্যাকেজ:' : 'Package:'} <strong>{order.wifiCardDataDetails}</strong>
-                    </span>
                   )}
                 </div>
-              )}
-            </div>
-          )}
+                <div className="space-y-1.5">
+                  {order.assignedCardCodes!.map((code, idx) => (
+                    <div
+                      key={`${code}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-[#071312] border border-cyan-200 dark:border-cyan-800/80"
+                    >
+                      <span className="font-mono-num font-bold text-sm tracking-wider text-slate-900 dark:text-amber-300 break-all">
+                        {code}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyField(code, lang === 'bn' ? 'কার্ড কোড' : 'Card Code')
+                        }
+                        className="no-print px-2.5 py-1 rounded-md bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{lang === 'bn' ? 'কপি' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                {(order.cardValidity || order.wifiCardDataDetails || cardExpiresAt) && (
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-cyan-900/85 dark:text-cyan-200/85">
+                    {order.cardValidity && (
+                      <span>
+                        {lang === 'bn' ? 'মেয়াদ:' : 'Validity:'} <strong>{order.cardValidity}</strong>
+                      </span>
+                    )}
+                    {cardExpiresAt && (
+                      <span>
+                        ⏳ {lang === 'bn' ? 'আনলক থাকবে:' : 'Unlocked for:'}{' '}
+                        <strong>
+                          {formatRemainingExpiryText(cardExpiresAt, lang)} ({formatDateShort(cardExpiresAt, lang)})
+                        </strong>
+                      </span>
+                    )}
+                    {order.wifiCardDataDetails && (
+                      <span>
+                        {lang === 'bn' ? 'প্যাকেজ:' : 'Package:'} <strong>{order.wifiCardDataDetails}</strong>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {order.status === 'Delivered' && (
             <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-2">

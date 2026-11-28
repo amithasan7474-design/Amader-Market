@@ -29,7 +29,10 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
     return null;
   }
 
-  const logoSrc = resolveBrandLogo(siteSettings.footerLogo || siteSettings.logo);
+  const logoSrcDesktop = resolveBrandLogo(siteSettings.footerLogo || siteSettings.logo);
+  const logoSrcMobile = resolveBrandLogo(
+    siteSettings.mobileLogo || siteSettings.footerLogo || siteSettings.logo
+  );
   const title = (siteSettings.footerTitle || siteSettings.appName || 'Amader Market').trim();
   const subtitle = (
     resolveFooterSubtitle(siteSettings, lang) ||
@@ -67,7 +70,7 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
         <div className="flex justify-center">
           <div className="amader-site-footer-logo-wrap w-20 h-20 sm:w-22 sm:h-22 rounded-full p-1 shadow-lg overflow-hidden flex items-center justify-center">
             <img
-              src={logoSrc}
+              src={logoSrcDesktop}
               alt={title}
               referrerPolicy="no-referrer"
               onError={(e) => {
@@ -76,7 +79,19 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
                   img.src = DEFAULT_BRAND_LOGO;
                 }
               }}
-              className="w-full h-full rounded-full object-cover"
+              className="hidden lg:block w-full h-full rounded-full object-cover"
+            />
+            <img
+              src={logoSrcMobile}
+              alt={title}
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (img.src !== DEFAULT_BRAND_LOGO) {
+                  img.src = DEFAULT_BRAND_LOGO;
+                }
+              }}
+              className="lg:hidden w-full h-full rounded-full object-cover"
             />
           </div>
         </div>

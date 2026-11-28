@@ -56,6 +56,8 @@ import {
   isWifiCardProduct,
   normalizeFooterSettings,
   resolveBrandLogo,
+  resolveDesktopBrandLogo,
+  resolveMobileBrandLogo,
   resolveDigitalLoginWarning,
   sortHousesNewestFirst,
   SUPER_ADMIN_EMAIL,
@@ -843,6 +845,7 @@ function AppContent({
     if (!authUser?.uid) return 0;
     return orders.filter((o) => {
       if (o.userId !== authUser.uid) return false;
+      if (o.hiddenFromBuyer) return false;
       const activityTs = (o as OrderItem & { updatedAt?: number }).updatedAt || o.createdAt || 0;
       return activityTs > seenBuyerOrdersAt;
     }).length;
@@ -1590,7 +1593,7 @@ function AppContent({
           <div className="max-w-lg mx-auto px-4 py-16 text-center">
             <div className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-3xl p-8 space-y-4">
               <img
-                src={resolveBrandLogo(siteSettings.logo)}
+                src={resolveDesktopBrandLogo(siteSettings)}
                 alt={siteSettings.appName || 'Amader Market'}
                 referrerPolicy="no-referrer"
                 onError={(e) => {
@@ -1598,7 +1601,18 @@ function AppContent({
                     e.currentTarget.src = DEFAULT_BRAND_LOGO;
                   }
                 }}
-                className="w-20 h-20 rounded-2xl mx-auto object-cover"
+                className="hidden lg:block w-20 h-20 rounded-2xl mx-auto object-cover"
+              />
+              <img
+                src={resolveMobileBrandLogo(siteSettings)}
+                alt={siteSettings.appName || 'Amader Market'}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                    e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                  }
+                }}
+                className="lg:hidden w-20 h-20 rounded-2xl mx-auto object-cover"
               />
               <h1 className="font-display text-2xl font-bold">
                 {lang === 'bn' ? 'মেইনটেনেন্স চলছে' : 'Maintenance in Progress'}

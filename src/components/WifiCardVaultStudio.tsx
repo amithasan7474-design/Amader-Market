@@ -52,7 +52,7 @@ export const WifiCardVaultStudio: React.FC<WifiCardVaultStudioProps> = ({
   const [vaultCodes, setVaultCodes] = useState<WifiCardCodeItem[]>([]);
   const [loadingVault, setLoadingVault] = useState(false);
   const [savingBatch, setSavingBatch] = useState(false);
-  const [vaultFilter, setVaultFilter] = useState<'all' | 'available' | 'sold'>('all');
+  const [vaultFilter, setVaultFilter] = useState<'all' | 'available' | 'sold'>('available');
   const [vaultSearch, setVaultSearch] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -64,14 +64,33 @@ export const WifiCardVaultStudio: React.FC<WifiCardVaultStudioProps> = ({
       return;
     }
     setLoadingVault(true);
-    const vRef = ref(db, `wifi_card_vault/${editingId}/codes`);
+    const vRef = ref(db, `wifi_card_vault/${editingId}`);
     const unsub = onValue(
       vRef,
       (snap) => {
-        const raw = (snap.val() || {}) as Record<string, WifiCardCodeItem>;
-        const arr: WifiCardCodeItem[] = Object.keys(raw)
-          .map((k) => ({ ...raw[k], id: k }))
-          .sort((a, b) => (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0));
+        const vaultVal = (snap.val() || {}) as {
+          codes?: Record<string, WifiCardCodeItem>;
+          sold_history?: Record<string, WifiCardCodeItem>;
+        };
+        const activeMap = vaultVal.codes || {};
+        const soldMap = vaultVal.sold_history || {};
+        const activeItems: WifiCardCodeItem[] = Object.keys(activeMap)
+          .filter((k) => activeMap[k] && activeMap[k].code)
+          .map((k) => ({
+            ...activeMap[k],
+            id: k,
+            status: activeMap[k].status === 'sold' ? 'sold' : 'available',
+          }));
+        const soldItems: WifiCardCodeItem[] = Object.keys(soldMap)
+          .filter((k) => soldMap[k] && soldMap[k].code)
+          .map((k) => ({
+            ...soldMap[k],
+            id: `sold-${k}`,
+            status: 'sold',
+          }));
+        const arr = [...activeItems, ...soldItems].sort(
+          (a, b) => (Number(b.soldAt || b.addedAt) || 0) - (Number(a.soldAt || a.addedAt) || 0)
+        );
         setVaultCodes(arr);
         setLoadingVault(false);
       },

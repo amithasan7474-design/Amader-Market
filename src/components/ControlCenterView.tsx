@@ -49,7 +49,9 @@ import {
   notifyMainSuperAdmins,
   orderContainsWifiCard,
   parseCardCodesFromText,
+  parseValidityDurationMs,
   rejectWifiCardOrder,
+  syncHouseWifiCardStock,
 } from '../services/wifiCardService';
 import { downloadSingleIndexHtml } from '../utils/singleFileDownload';
 import { WifiCardVaultStudio } from './WifiCardVaultStudio';
@@ -1134,7 +1136,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
           })
         );
         if (isWifiCard) {
-          await addWifiCardCodesToVault(editingId, [], userUid || '');
+          await syncHouseWifiCardStock(editingId);
         }
         onNotify(lang === 'bn' ? 'প্রোডাক্ট আপডেট হয়েছে!' : 'Product updated!', 'success');
       } else {
@@ -2921,15 +2923,49 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold mb-1 text-indigo-900 dark:text-indigo-200">
-                      {lang === 'bn' ? 'কার্ডের মেয়াদ (Validity) *' : 'Card Validity *'}
+                      {lang === 'bn' ? 'কার্ডের মেয়াদ ও আনলক সময় (Validity) *' : 'Card Validity & Unlock Duration *'}
                     </label>
                     <input
                       type="text"
                       value={formData.offerValidity || ''}
                       onChange={(e) => setFormData({ ...formData, offerValidity: e.target.value })}
-                      placeholder={lang === 'bn' ? 'যেমন: ৩০ দিন / ৭ দিন / ২৪ ঘণ্টা' : 'e.g. 30 Days / 7 Days'}
+                      placeholder={lang === 'bn' ? 'যেমন: ৩০ দিন / ১৫ দিন / ৭ দিন' : 'e.g. 30 Days / 15 Days / 7 Days'}
                       className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#071312] border border-indigo-200 dark:border-indigo-800 text-sm"
                     />
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {[
+                        { labelBn: '৭ দিন', val: '7 Days' },
+                        { labelBn: '১৫ দিন', val: '15 Days' },
+                        { labelBn: '৩০ দিন', val: '30 Days' },
+                        { labelBn: '৯০ দিন', val: '90 Days' },
+                      ].map((preset) => (
+                        <button
+                          key={preset.val}
+                          type="button"
+                          onClick={() => setFormData({ ...formData, offerValidity: preset.val })}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                            (formData.offerValidity || '').trim().toLowerCase() === preset.val.toLowerCase()
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-white dark:bg-[#071312] text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                          }`}
+                        >
+                          {lang === 'bn' ? preset.labelBn : preset.val}
+                        </button>
+                      ))}
+                    </div>
+                    {(() => {
+                      const parsedMs = parseValidityDurationMs(formData.offerValidity);
+                      if (!parsedMs) return null;
+                      const days = Math.round((parsedMs / (24 * 60 * 60 * 1000)) * 10) / 10;
+                      const hours = Math.round((parsedMs / (60 * 60 * 1000)) * 10) / 10;
+                      return (
+                        <p className="mt-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                          {lang === 'bn'
+                            ? `⏳ কাস্টমারের কাছে ${days >= 1 ? `${days} দিন` : `${hours} ঘণ্টা`} কার্ড আনলক থাকবে, তারপর মেয়াদ শেষ হয়ে কোড রিমুভ হবে।`
+                            : `⏳ Card stays unlocked for ${days >= 1 ? `${days} day(s)` : `${hours} hour(s)`}, then auto-expires.`}
+                        </p>
+                      );
+                    })()}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold mb-1 text-indigo-900 dark:text-indigo-200">
@@ -4823,20 +4859,12 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                                 }
                                 className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-900 text-xs font-mono"
                               />
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {lang === 'bn'
+                                  ? '১টি কোড আপলোড দিয়ে «কোড আপলোড ও কার্ড দিন» চাপলেই কাস্টমারের কাছে কোড চলে যাবে এবং পোস্ট থেকে ওই কোডটি রিমুভ হয়ে যাবে।'
+                                  : 'Enter code(s) and tap Upload & Deliver — 1 code is issued immediately and removed from the post vault.'}
+                              </p>
                               <div className="flex flex-wrap justify-end gap-2">
-                                <button
-                                  type="button"
-                                  disabled={quickUploadingOrder || !quickUploadCodesText.trim()}
-                                  onClick={() => handleQuickUploadWifiCodesForOrder(o, false)}
-                                  className="min-h-[34px] px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
-                                >
-                                  {quickUploadingOrder ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <Plus className="w-3.5 h-3.5" />
-                                  )}
-                                  <span>{lang === 'bn' ? 'শুধু কোড সেভ করুন' : 'Save Code Only'}</span>
-                                </button>
                                 <button
                                   type="button"
                                   disabled={
@@ -4845,7 +4873,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                                     !quickUploadCodesText.trim()
                                   }
                                   onClick={() => handleQuickUploadWifiCodesForOrder(o, true)}
-                                  className="min-h-[34px] px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                                  className="min-h-[36px] px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
                                 >
                                   {quickUploadingOrder || deliveringOrderId === o.orderId ? (
                                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -4854,9 +4882,22 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                                   )}
                                   <span>
                                     {lang === 'bn'
-                                      ? 'কোড আপলোড ও অ্যাপ্রুভ করুন'
-                                      : 'Upload Code & Approve'}
+                                      ? 'কোড আপলোড ও কার্ড দিন'
+                                      : 'Upload Code & Deliver'}
                                   </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={quickUploadingOrder || !quickUploadCodesText.trim()}
+                                  onClick={() => handleQuickUploadWifiCodesForOrder(o, false)}
+                                  className="min-h-[36px] px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                                >
+                                  {quickUploadingOrder ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Plus className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{lang === 'bn' ? 'শুধু ভল্টে সেভ করুন' : 'Save Code Only'}</span>
                                 </button>
                               </div>
                             </div>

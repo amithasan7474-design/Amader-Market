@@ -22,6 +22,22 @@ export function resolveBrandLogo(rawLogo?: string | null): string {
   return trimmed;
 }
 
+export function resolveDesktopBrandLogo(
+  siteSettings?: Pick<SiteSettings, 'logo'> | null
+): string {
+  return resolveBrandLogo(siteSettings?.logo);
+}
+
+export function resolveMobileBrandLogo(
+  siteSettings?: Pick<SiteSettings, 'logo' | 'mobileLogo'> | null
+): string {
+  const mobileRaw = (siteSettings?.mobileLogo || '').trim();
+  if (mobileRaw && !LEGACY_LOCAL_LOGO_PATHS.has(mobileRaw)) {
+    return mobileRaw;
+  }
+  return resolveBrandLogo(siteSettings?.logo);
+}
+
 export const MAIN_SUPER_ADMIN_EMAIL = 'amithasanai7474@gmail.com';
 export const SUPER_ADMIN_EMAIL = MAIN_SUPER_ADMIN_EMAIL;
 export const CURRENT_APP_URL =
@@ -260,6 +276,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   appName: 'Amader Market',
   loadingText: 'Amader Market',
   logo: DEFAULT_BRAND_LOGO,
+  mobileLogo: '',
   footerLogo: DEFAULT_BRAND_LOGO,
   footerTitle: 'Amader Market',
   footerSubtitle: 'At Technology Ltd',
@@ -313,6 +330,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   categories: ['বাসা', 'দোকান', 'গাড়ি', 'ইলেকট্রনিক্স', 'জমি', 'ফার্নিচার', 'টেলিকম ও সিম', 'অন্যান্য'],
   telecomCategories: ['Robi', 'Circle', 'Grameenphone', 'Banglalink', 'Airtel', 'Teletalk'],
   ads: [],
+  pcAds: [],
   coupons: [],
   globalFontSize: 16,
   enableWallet: true,

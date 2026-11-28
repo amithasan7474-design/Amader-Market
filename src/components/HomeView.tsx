@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ChevronRight, Clock, Flame, RefreshCw, Smartphone, Sparkles, Wifi, Zap } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Clock, Flame, RefreshCw, Smartphone, Sparkles, Wifi, Zap } from 'lucide-react';
 import type { HouseItem, LangCode, SiteSettings, UserProfile } from '../types/marketplace';
 import {
   DEFAULT_BRAND_LOGO,
@@ -10,9 +10,11 @@ import {
   isCampaign11Active,
   isFlashActive,
   isWifiCardProduct,
-  resolveBrandLogo,
+  openExternalUrl,
   resolveCampaign11Title,
+  resolveDesktopBrandLogo,
   resolveFooterSubtitle,
+  resolveMobileBrandLogo,
   resolveTopSloganText,
   shuffleWithSeed,
   tr,
@@ -548,9 +550,19 @@ export const HomeBottomBanner: React.FC<HomeBottomBannerProps> = ({
   compactContainer = false,
 }) => {
   const [bannerIndex, setBannerIndex] = useState(0);
+  const [pcBannerIndex, setPcBannerIndex] = useState(0);
+
   const activeAds = useMemo(
-    () => (siteSettings.ads || []).filter((a) => a.active !== false && a.image),
+    () =>
+      (siteSettings.ads || []).filter(
+        (a) => a.active !== false && a.image && a.targetDevice !== 'desktop'
+      ),
     [siteSettings.ads]
+  );
+
+  const activePcAds = useMemo(
+    () => (siteSettings.pcAds || []).filter((a) => a.active !== false && a.image),
+    [siteSettings.pcAds]
   );
 
   useEffect(() => {
@@ -561,114 +573,236 @@ export const HomeBottomBanner: React.FC<HomeBottomBannerProps> = ({
     return () => clearInterval(t);
   }, [siteSettings.autoScrollBanner, activeAds.length]);
 
+  useEffect(() => {
+    if (!siteSettings.autoScrollBanner || activePcAds.length <= 1) return;
+    const t = setInterval(() => {
+      setPcBannerIndex((i) => (i + 1) % activePcAds.length);
+    }, 5000);
+    return () => clearInterval(t);
+  }, [siteSettings.autoScrollBanner, activePcAds.length]);
+
   const currentAd = activeAds[bannerIndex % Math.max(1, activeAds.length)];
+  const currentPcAd = activePcAds[pcBannerIndex % Math.max(1, activePcAds.length)];
   const showHeroCard = siteSettings.showHeroCard !== false;
 
-  if (!showHeroCard && !currentAd) return null;
+  if (!showHeroCard && !currentAd && !currentPcAd) return null;
+
+  const wrapperClass = compactContainer
+    ? 'w-full space-y-4'
+    : 'max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-4 pb-6 space-y-4';
+
+  const desktopLogoSrc = resolveDesktopBrandLogo(siteSettings);
+  const mobileLogoSrc = resolveMobileBrandLogo(siteSettings);
 
   return (
-    <div className={compactContainer ? 'w-full' : 'max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-4 pb-6'}>
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        {showHeroCard && (
-          <div className="lg:col-span-7 rounded-2xl bg-[#043934] text-white p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden">
-            <div className="flex items-center gap-3">
+    <div
+      className={`${wrapperClass} ${
+        !showHeroCard && !currentAd && currentPcAd ? 'hidden lg:block' : ''
+      }`}
+    >
+      {/* Dedicated PC / Desktop-Only Wide Banner (NEVER shown on mobile phone <1024px) */}
+      {currentPcAd && (
+        <div className="hidden lg:block w-full rounded-2xl overflow-hidden bg-slate-200 dark:bg-[#0b1b19] border border-slate-200 dark:border-emerald-950 shadow-sm relative group">
+          {currentPcAd.link ? (
+            <button
+              type="button"
+              onClick={() => openExternalUrl(currentPcAd.link || '')}
+              className="block w-full text-left cursor-pointer focus:outline-none"
+            >
               <img
-                src={resolveBrandLogo(siteSettings.logo)}
-                alt={siteSettings.appName || 'Amader Market'}
+                src={currentPcAd.image}
+                alt={lang === 'bn' ? 'পিসি ভার্সন ব্যানার' : 'Desktop Version Banner'}
                 referrerPolicy="no-referrer"
-                onError={(e) => {
-                  if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
-                    e.currentTarget.src = DEFAULT_BRAND_LOGO;
-                  }
-                }}
-                className="w-12 h-12 rounded-xl object-cover border border-amber-400/40 shrink-0"
+                className="w-full h-[240px] xl:h-[300px] object-cover"
               />
-              <div className="text-xs text-amber-200/90 font-medium">
-                {siteSettings.topSloganActive && siteSettings.topSloganText
-                  ? resolveTopSloganText(siteSettings, lang)
-                  : siteSettings.appName || 'Amader Market'}
-              </div>
-            </div>
+            </button>
+          ) : (
+            <img
+              src={currentPcAd.image}
+              alt={lang === 'bn' ? 'পিসি ভার্সন ব্যানার' : 'Desktop Version Banner'}
+              referrerPolicy="no-referrer"
+              className="w-full h-[240px] xl:h-[300px] object-cover"
+            />
+          )}
 
-            <div className="mt-5 max-w-xl">
-              <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-balance leading-tight">
-                {lang === 'bn'
-                  ? 'আমাদের মার্কেট — দ্রুত, সহজ ও অফলাইন রেডি অ্যাপ'
-                  : 'Amader Market — Fast, Offline-Ready Storefront'}
-              </h1>
-              <p className="mt-2.5 text-sm sm:text-base text-teal-100/85 leading-relaxed">
-                {lang === 'bn'
-                  ? `${approvedCount}টি সক্রিয় প্রোডাক্ট ও স্টোর এখন আপনার হাতের মুঠোয়। একবার লোড হলেই কোনো অপেক্ষা ছাড়াই ব্রাউজ ও কন্ট্রোল করুন।`
-                  : `${approvedCount} live products and stores cached locally for instant browsing and full marketplace control.`}
-              </p>
-            </div>
-
-            <div className="mt-6 flex flex-wrap items-center gap-3">
+          {activePcAds.length > 1 && (
+            <>
               <button
                 type="button"
-                onClick={onOpenShop}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-sm inline-flex items-center gap-2 transition-colors"
+                aria-label={lang === 'bn' ? 'আগের ব্যানার' : 'Previous Banner'}
+                onClick={() =>
+                  setPcBannerIndex((i) => (i - 1 + activePcAds.length) % activePcAds.length)
+                }
+                className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
               >
-                <span>{lang === 'bn' ? 'সকল প্রোডাক্ট দেখুন' : 'Explore Marketplace'}</span>
-                <ArrowRight className="w-4 h-4" />
+                <ChevronLeft className="w-5 h-5" />
               </button>
-            </div>
-          </div>
-        )}
-
-        <div
-          className={`${
-            showHeroCard ? 'lg:col-span-5' : 'lg:col-span-12'
-          } rounded-2xl overflow-hidden bg-slate-200 dark:bg-[#0b1b19] border border-slate-200 dark:border-emerald-950 min-h-[200px] relative flex items-center justify-center`}
-        >
-          {currentAd ? (
-            <>
-              <img
-                src={currentAd.image}
-                alt={lang === 'bn' ? 'ফিচার্ড ব্যানার' : 'Featured Banner'}
-                referrerPolicy="no-referrer"
-                className={`w-full h-full object-cover ${showHeroCard ? 'max-h-[290px]' : 'max-h-[360px]'}`}
-              />
-              {activeAds.length > 1 && (
-                <div className="absolute bottom-3 right-3 flex items-center gap-1.5 bg-black/55 backdrop-blur-sm px-2.5 py-1.5 rounded-lg">
-                  {activeAds.map((_, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      aria-label={lang === 'bn' ? `ব্যানার ${idx + 1}` : `Banner ${idx + 1}`}
-                      onClick={() => setBannerIndex(idx)}
-                      className={`w-2.5 h-2.5 rounded-full transition-colors ${
-                        idx === bannerIndex % activeAds.length ? 'bg-amber-400' : 'bg-white/50'
-                      }`}
-                    />
-                  ))}
-                </div>
-              )}
+              <button
+                type="button"
+                aria-label={lang === 'bn' ? 'পরের ব্যানার' : 'Next Banner'}
+                onClick={() => setPcBannerIndex((i) => (i + 1) % activePcAds.length)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+              <div className="absolute bottom-3 right-3 flex items-center gap-1.5 bg-black/55 backdrop-blur-sm px-2.5 py-1.5 rounded-lg">
+                {activePcAds.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    aria-label={lang === 'bn' ? `পিসি ব্যানার ${idx + 1}` : `PC Banner ${idx + 1}`}
+                    onClick={() => setPcBannerIndex(idx)}
+                    className={`w-2.5 h-2.5 rounded-full transition-colors ${
+                      idx === pcBannerIndex % activePcAds.length ? 'bg-amber-400' : 'bg-white/50'
+                    }`}
+                  />
+                ))}
+              </div>
             </>
-          ) : (
-            <div className="p-6 text-center flex flex-col items-center justify-center">
-              <img
-                src={resolveBrandLogo(siteSettings.logo)}
-                alt={siteSettings.appName || 'Amader Market Emblem'}
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
-                    e.currentTarget.src = DEFAULT_BRAND_LOGO;
-                  }
-                }}
-                className="w-36 h-36 rounded-2xl object-cover shadow-md mb-3"
-              />
-              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                {siteSettings.footerSubtitle
-                  ? resolveFooterSubtitle(siteSettings, lang)
-                  : lang === 'bn'
-                  ? 'বাংলাদেশের বিশ্বস্ত অনলাইন মার্কেটপ্লেস'
-                  : 'Trusted Online Marketplace of Bangladesh'}
-              </p>
-            </div>
           )}
         </div>
-      </section>
+      )}
+
+      {(showHeroCard || currentAd) && (
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          {showHeroCard && (
+            <div className="lg:col-span-7 rounded-2xl bg-[#043934] text-white p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden">
+              <div className="flex items-center gap-3">
+                <img
+                  src={desktopLogoSrc}
+                  alt={siteSettings.appName || 'Amader Market'}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                      e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                    }
+                  }}
+                  className="hidden lg:block w-12 h-12 rounded-xl object-cover border border-amber-400/40 shrink-0"
+                />
+                <img
+                  src={mobileLogoSrc}
+                  alt={siteSettings.appName || 'Amader Market'}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                      e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                    }
+                  }}
+                  className="lg:hidden w-12 h-12 rounded-xl object-cover border border-amber-400/40 shrink-0"
+                />
+                <div className="text-xs text-amber-200/90 font-medium">
+                  {siteSettings.topSloganActive && siteSettings.topSloganText
+                    ? resolveTopSloganText(siteSettings, lang)
+                    : siteSettings.appName || 'Amader Market'}
+                </div>
+              </div>
+
+              <div className="mt-5 max-w-xl">
+                <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-balance leading-tight">
+                  {lang === 'bn'
+                    ? 'আমাদের মার্কেট — দ্রুত, সহজ ও অফলাইন রেডি অ্যাপ'
+                    : 'Amader Market — Fast, Offline-Ready Storefront'}
+                </h1>
+                <p className="mt-2.5 text-sm sm:text-base text-teal-100/85 leading-relaxed">
+                  {lang === 'bn'
+                    ? `${approvedCount}টি সক্রিয় প্রোডাক্ট ও স্টোর এখন আপনার হাতের মুঠোয়। একবার লোড হলেই কোনো অপেক্ষা ছাড়াই ব্রাউজ ও কন্ট্রোল করুন।`
+                    : `${approvedCount} live products and stores cached locally for instant browsing and full marketplace control.`}
+                </p>
+              </div>
+
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={onOpenShop}
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-sm inline-flex items-center gap-2 transition-colors"
+                >
+                  <span>{lang === 'bn' ? 'সকল প্রোডাক্ট দেখুন' : 'Explore Marketplace'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div
+            className={`${
+              showHeroCard ? 'lg:col-span-5' : 'lg:col-span-12'
+            } rounded-2xl overflow-hidden bg-slate-200 dark:bg-[#0b1b19] border border-slate-200 dark:border-emerald-950 min-h-[200px] relative flex items-center justify-center`}
+          >
+            {currentAd ? (
+              <>
+                {currentAd.link ? (
+                  <button
+                    type="button"
+                    onClick={() => openExternalUrl(currentAd.link || '')}
+                    className="block w-full h-full cursor-pointer focus:outline-none"
+                  >
+                    <img
+                      src={currentAd.image}
+                      alt={lang === 'bn' ? 'ফিচার্ড ব্যানার' : 'Featured Banner'}
+                      referrerPolicy="no-referrer"
+                      className={`w-full h-full object-cover ${showHeroCard ? 'max-h-[290px]' : 'max-h-[360px]'}`}
+                    />
+                  </button>
+                ) : (
+                  <img
+                    src={currentAd.image}
+                    alt={lang === 'bn' ? 'ফিচার্ড ব্যানার' : 'Featured Banner'}
+                    referrerPolicy="no-referrer"
+                    className={`w-full h-full object-cover ${showHeroCard ? 'max-h-[290px]' : 'max-h-[360px]'}`}
+                  />
+                )}
+                {activeAds.length > 1 && (
+                  <div className="absolute bottom-3 right-3 flex items-center gap-1.5 bg-black/55 backdrop-blur-sm px-2.5 py-1.5 rounded-lg">
+                    {activeAds.map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        aria-label={lang === 'bn' ? `ব্যানার ${idx + 1}` : `Banner ${idx + 1}`}
+                        onClick={() => setBannerIndex(idx)}
+                        className={`w-2.5 h-2.5 rounded-full transition-colors ${
+                          idx === bannerIndex % activeAds.length ? 'bg-amber-400' : 'bg-white/50'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="p-6 text-center flex flex-col items-center justify-center">
+                <img
+                  src={desktopLogoSrc}
+                  alt={siteSettings.appName || 'Amader Market Emblem'}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                      e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                    }
+                  }}
+                  className="hidden lg:block w-36 h-36 rounded-2xl object-cover shadow-md mb-3"
+                />
+                <img
+                  src={mobileLogoSrc}
+                  alt={siteSettings.appName || 'Amader Market Emblem'}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                      e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                    }
+                  }}
+                  className="lg:hidden w-36 h-36 rounded-2xl object-cover shadow-md mb-3"
+                />
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {siteSettings.footerSubtitle
+                    ? resolveFooterSubtitle(siteSettings, lang)
+                    : lang === 'bn'
+                    ? 'বাংলাদেশের বিশ্বস্ত অনলাইন মার্কেটপ্লেস'
+                    : 'Trusted Online Marketplace of Bangladesh'}
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 };

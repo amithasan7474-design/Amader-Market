@@ -10,7 +10,11 @@ import {
   signInWithEmailAndPassword,
 } from '../services/firebase';
 import type { LangCode, SiteSettings } from '../types/marketplace';
-import { DEFAULT_BRAND_LOGO, resolveBrandLogo } from '../utils/i18n';
+import {
+  DEFAULT_BRAND_LOGO,
+  resolveDesktopBrandLogo,
+  resolveMobileBrandLogo,
+} from '../utils/i18n';
 
 interface AuthViewProps {
   lang: LangCode;
@@ -89,7 +93,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
       <div className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-3xl p-6 sm:p-8 shadow-sm">
         <div className="flex flex-col items-center text-center mb-6">
           <img
-            src={resolveBrandLogo(siteSettings.logo)}
+            src={resolveDesktopBrandLogo(siteSettings)}
             alt={siteSettings.appName || 'Amader Market'}
             referrerPolicy="no-referrer"
             onError={(e) => {
@@ -97,7 +101,18 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 e.currentTarget.src = DEFAULT_BRAND_LOGO;
               }
             }}
-            className="w-16 h-16 rounded-2xl object-cover border border-amber-500/30 mb-3"
+            className="hidden lg:block w-16 h-16 rounded-2xl object-cover border border-amber-500/30 mb-3"
+          />
+          <img
+            src={resolveMobileBrandLogo(siteSettings)}
+            alt={siteSettings.appName || 'Amader Market'}
+            referrerPolicy="no-referrer"
+            onError={(e) => {
+              if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                e.currentTarget.src = DEFAULT_BRAND_LOGO;
+              }
+            }}
+            className="lg:hidden w-16 h-16 rounded-2xl object-cover border border-amber-500/30 mb-3"
           />
           <h1 className="font-display text-2xl font-bold">
             {mode === 'login'

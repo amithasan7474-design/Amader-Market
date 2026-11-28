@@ -10,6 +10,7 @@ import {
   Lock,
   Megaphone,
   MessageCircle,
+  Monitor,
   Palette,
   Plus,
   RotateCcw,
@@ -31,6 +32,7 @@ import {
   getPaymentAccountTypeLabel,
   getTelecomCategoryLabel,
   resolveBrandLogo,
+  resolveMobileBrandLogo,
   THEME_PRESETS,
 } from '../utils/i18n';
 import { uploadImageFile } from '../utils/imageUpload';
@@ -80,6 +82,8 @@ export const SiteSettingsControl: React.FC<SiteSettingsControlProps> = ({
   const [newTelecomCat, setNewTelecomCat] = useState('');
   const [newAdImg, setNewAdImg] = useState('');
   const [newAdLink, setNewAdLink] = useState('');
+  const [newPcAdImg, setNewPcAdImg] = useState('');
+  const [newPcAdLink, setNewPcAdLink] = useState('');
   const [newCoupon, setNewCoupon] = useState<Coupon>({
     code: '',
     discount: 10,
@@ -87,7 +91,9 @@ export const SiteSettingsControl: React.FC<SiteSettingsControlProps> = ({
     minAmount: 0,
   });
   const [saving, setSaving] = useState(false);
-  const [uploadingTarget, setUploadingTarget] = useState<'logo' | 'footerLogo' | 'banner' | null>(null);
+  const [uploadingTarget, setUploadingTarget] = useState<
+    'logo' | 'mobileLogo' | 'footerLogo' | 'banner' | 'pcBanner' | null
+  >(null);
 
   const hasUnsavedChanges = useMemo(() => {
     try {
@@ -99,26 +105,64 @@ export const SiteSettingsControl: React.FC<SiteSettingsControlProps> = ({
 
   const handleSettingsImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    target: 'logo' | 'footerLogo' | 'banner'
+    target: 'logo' | 'mobileLogo' | 'footerLogo' | 'banner' | 'pcBanner'
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    if (
+      (target === 'logo' || target === 'mobileLogo' || target === 'pcBanner') &&
+      !isMainSuperAdmin
+    ) {
+      onNotify(
+        lang === 'bn'
+          ? 'শুধুমাত্র মেইন সুপার এডমিন এটি পরিবর্তন করতে পারবেন!'
+          : 'Only Main Super Admin can manage this asset!',
+        'error'
+      );
+      return;
+    }
     setUploadingTarget(target);
     try {
       const res = await uploadImageFile(file, form.imgbbApiKey);
       if (target === 'logo') {
         setForm((prev) => ({ ...prev, logo: res.url }));
+        onNotify(lang === 'bn' ? 'পিসি / মেইন লোগো আপলোড হয়েছে (সেভ করুন)!' : 'Logo uploaded (save changes)!', 'success');
+      } else if (target === 'mobileLogo') {
+        setForm((prev) => ({ ...prev, mobileLogo: res.url }));
+        onNotify(
+          lang === 'bn'
+            ? 'ফোন ভার্সনের লোগো আপলোড হয়েছে (সেভ করুন)!'
+            : 'Phone logo uploaded (save changes)!',
+          'success'
+        );
       } else if (target === 'footerLogo') {
         setForm((prev) => ({ ...prev, footerLogo: res.url, footerCustomized: true }));
+        onNotify(lang === 'bn' ? 'ছবি আপলোড হয়েছে (সেভ করুন)!' : 'Image uploaded!', 'success');
+      } else if (target === 'pcBanner') {
+        setForm((prev) => ({
+          ...prev,
+          pcAds: [
+            ...(prev.pcAds || []),
+            { image: res.url, link: newPcAdLink.trim(), active: true, targetDevice: 'desktop' },
+          ],
+        }));
+        setNewPcAdImg('');
+        setNewPcAdLink('');
+        onNotify(
+          lang === 'bn'
+            ? 'পিসি ভার্সনের ব্যানার যোগ হয়েছে! কার্যকর করতে "সব সেটিংস সেভ করুন" চাপুন।'
+            : 'Desktop banner added! Click Save All Changes to apply.',
+          'success'
+        );
       } else {
         setNewAdImg(res.url);
+        onNotify(lang === 'bn' ? 'ছবি আপলোড হয়েছে (সেভ করুন)!' : 'Image uploaded!', 'success');
       }
-      onNotify(lang === 'bn' ? 'ছবি আপলোড হয়েছে (সেভ করুন)!' : 'Image uploaded!', 'success');
     } catch {
       onNotify(lang === 'bn' ? 'ছবি আপলোড ব্যর্থ।' : 'Upload failed.', 'error');
     } finally {
       setUploadingTarget(null);
-      e.target.value = '';
     }
   };
 
@@ -221,6 +265,8 @@ export const SiteSettingsControl: React.FC<SiteSettingsControlProps> = ({
             showFloatingWhatsapp: siteSettings.showFloatingWhatsapp,
             footerCustomized: siteSettings.footerCustomized,
             logo: siteSettings.logo,
+            mobileLogo: siteSettings.mobileLogo,
+            pcAds: siteSettings.pcAds,
             appName: siteSettings.appName,
           };
 
@@ -448,7 +494,7 @@ export const SiteSettingsControl: React.FC<SiteSettingsControlProps> = ({
     showGroup('appearance', 'theme dark light emerald slate footer logo title subtitle notice facebook youtube email phone copyright credit whatsapp button number') ||
     showGroup('payments', 'bkash nagad payment store activation fee contact phone whatsapp support assistant super admin imgbb api key') ||
     showGroup('categories', 'category categories telecom operator robi grameenphone banglalink airtel teletalk skitto sim') ||
-    showGroup('marketing', 'banner ad ads coupon promo discount');
+    showGroup('marketing', 'banner ad ads pc desktop mobile coupon promo discount');
 
   return (
     <div className="space-y-5">
@@ -737,8 +783,18 @@ export const SiteSettingsControl: React.FC<SiteSettingsControlProps> = ({
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">
-                  {lang === 'bn' ? 'অ্যাপ লোগো (লিংক বা আপলোড)' : 'App Logo (URL or Upload)'}
+                <label className="flex items-center justify-between gap-2 text-xs font-semibold mb-1">
+                  <span>
+                    {lang === 'bn'
+                      ? 'পিসি / মেইন অ্যাপ লোগো (লিংক বা আপলোড)'
+                      : 'PC / Main App Logo (URL or Upload)'}
+                  </span>
+                  {!isMainSuperAdmin && (
+                    <span className="inline-flex items-center gap-1 text-[10px] text-amber-600 dark:text-amber-400">
+                      <Lock className="w-3 h-3" />
+                      {lang === 'bn' ? 'মেইন সুপার এডমিন' : 'Main Super Admin'}
+                    </span>
+                  )}
                 </label>
                 <div className="flex items-center gap-2">
                   <img
@@ -754,25 +810,100 @@ export const SiteSettingsControl: React.FC<SiteSettingsControlProps> = ({
                   />
                   <input
                     type="text"
+                    disabled={!isMainSuperAdmin}
                     value={form.logo && form.logo === DEFAULT_BRAND_LOGO ? '' : form.logo || ''}
-                    placeholder={lang === 'bn' ? 'লোগো লিংক বা আপলোড করুন' : 'Logo URL or upload'}
+                    placeholder={lang === 'bn' ? 'পিসি / মেইন লোগো লিংক বা আপলোড' : 'Desktop logo URL or upload'}
                     onChange={(e) => setForm({ ...form, logo: e.target.value })}
-                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm"
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm disabled:opacity-55"
                   />
-                  <label className="h-10 px-3 rounded-xl bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0">
-                    {uploadingTarget === 'logo' ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Upload className="w-4 h-4" />
-                    )}
-                    <span>{lang === 'bn' ? 'আপলোড' : 'Upload'}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleSettingsImageUpload(e, 'logo')}
-                      className="hidden"
-                    />
-                  </label>
+                  {isMainSuperAdmin && (
+                    <label className="h-10 px-3 rounded-xl bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0">
+                      {uploadingTarget === 'logo' ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Upload className="w-4 h-4" />
+                      )}
+                      <span>{lang === 'bn' ? 'আপলোড' : 'Upload'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleSettingsImageUpload(e, 'logo')}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="flex items-center justify-between gap-2 text-xs font-semibold mb-1">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5 text-emerald-700 dark:text-amber-400" />
+                    <span>
+                      {lang === 'bn'
+                        ? 'ফোন ভার্সন লোগো (শুধু ফোনে দেখাবে — পিসিতে নয়)'
+                        : 'Phone Version Logo (Mobile Only — Hidden on PC)'}
+                    </span>
+                  </span>
+                  {!isMainSuperAdmin && (
+                    <span className="inline-flex items-center gap-1 text-[10px] text-amber-600 dark:text-amber-400">
+                      <Lock className="w-3 h-3" />
+                      {lang === 'bn' ? 'মেইন সুপার এডমিন' : 'Main Super Admin'}
+                    </span>
+                  )}
+                </label>
+                <div className="flex items-center gap-2">
+                  <img
+                    src={resolveMobileBrandLogo(form)}
+                    alt={`${form.appName || 'Amader Market'} Mobile`}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                        e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                      }
+                    }}
+                    className="w-10 h-10 rounded-xl object-cover border border-slate-200 dark:border-emerald-900 shrink-0 bg-white dark:bg-[#071312]"
+                  />
+                  <input
+                    type="text"
+                    disabled={!isMainSuperAdmin}
+                    value={form.mobileLogo || ''}
+                    placeholder={
+                      lang === 'bn'
+                        ? 'ফোন লোগো URL (খালি রাখলে মেইন লোগো দেখাবে)'
+                        : 'Mobile logo URL (uses main logo if blank)'
+                    }
+                    onChange={(e) => setForm({ ...form, mobileLogo: e.target.value })}
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm disabled:opacity-55"
+                  />
+                  {isMainSuperAdmin && (
+                    <>
+                      <label className="h-10 px-3 rounded-xl bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0">
+                        {uploadingTarget === 'mobileLogo' ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Upload className="w-4 h-4" />
+                        )}
+                        <span>{lang === 'bn' ? 'আপলোড' : 'Upload'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleSettingsImageUpload(e, 'mobileLogo')}
+                          className="hidden"
+                        />
+                      </label>
+                      {form.mobileLogo && (
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, mobileLogo: '' })}
+                          title={lang === 'bn' ? 'ফোন লোগো মুছুন' : 'Clear mobile logo'}
+                          className="h-10 px-2.5 rounded-xl border border-slate-200 dark:border-emerald-900 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -1883,14 +2014,213 @@ export const SiteSettingsControl: React.FC<SiteSettingsControlProps> = ({
       )}
 
       {/* SECTION: BANNERS & COUPONS */}
-      {showGroup('marketing', 'banner ad ads coupon promo code discount') && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {showGroup('marketing', 'banner ad ads pc desktop mobile coupon promo code discount') && (
+        <div className="space-y-4">
+          {/* Dedicated PC / Desktop Version Banners (Main Super Admin Only) */}
+          <div className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-5 space-y-3.5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="font-display font-bold text-sm sm:text-base flex items-center gap-2">
+                  <Monitor className="w-4 h-4 text-emerald-700 dark:text-amber-400" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'পিসি / ডেস্কটপ ভার্সন ব্যানার (শুধু পিসিতে দেখাবে)'
+                      : 'PC / Desktop Version Banners (Desktop Only)'}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {lang === 'bn'
+                    ? 'এখানে আপলোড করা ব্যানার শুধুমাত্র পিসি / ল্যাপটপ স্ক্রিনে দেখাবে — ফোনের ভার্সনে একদমই দেখাবে না।'
+                    : 'Banners uploaded here appear ONLY on PC / desktop viewports and remain completely hidden on mobile phones.'}
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[11px] font-bold shrink-0">
+                <Crown className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'শুধু মেইন সুপার এডমিন' : 'Main Super Admin Only'}</span>
+              </span>
+            </div>
+
+            {!isMainSuperAdmin ? (
+              <div className="rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900/70 p-4 text-xs text-slate-600 dark:text-slate-300 flex items-center gap-2">
+                <Lock className="w-4 h-4 text-amber-500 shrink-0" />
+                <span>
+                  {lang === 'bn'
+                    ? 'পিসি ভার্সনের ব্যানার আপলোড ও পরিবর্তন শুধুমাত্র মেইন সুপার এডমিন নিয়ন্ত্রণ করতে পারবেন।'
+                    : 'Uploading or managing PC/Desktop banners is restricted to the Main Super Admin.'}
+                </span>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  <div className="flex gap-2">
+                    <input
+                      type="url"
+                      value={newPcAdImg}
+                      onChange={(e) => setNewPcAdImg(e.target.value)}
+                      placeholder={lang === 'bn' ? 'পিসি ব্যানার ছবির URL বা আপলোড করুন' : 'PC Banner Image URL'}
+                      className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-xs sm:text-sm"
+                    />
+                    <label className="h-10 px-3.5 rounded-xl bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                      {uploadingTarget === 'pcBanner' ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Upload className="w-4 h-4" />
+                      )}
+                      <span>{lang === 'bn' ? 'আপলোড' : 'Upload'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleSettingsImageUpload(e, 'pcBanner')}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <input
+                      type="url"
+                      value={newPcAdLink}
+                      onChange={(e) => setNewPcAdLink(e.target.value)}
+                      placeholder={lang === 'bn' ? 'ক্লিক টার্গেট লিংক (ঐচ্ছিক)' : 'Click Target Link (optional)'}
+                      className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-xs sm:text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newPcAdImg.trim()) return;
+                        setForm({
+                          ...form,
+                          pcAds: [
+                            ...(form.pcAds || []),
+                            {
+                              image: newPcAdImg.trim(),
+                              link: newPcAdLink.trim(),
+                              active: true,
+                              targetDevice: 'desktop',
+                            },
+                          ],
+                        });
+                        setNewPcAdImg('');
+                        setNewPcAdLink('');
+                        onNotify(
+                          lang === 'bn'
+                            ? 'পিসি ব্যানার তালিকায় যোগ হয়েছে — উপরে "সব সেটিংস সেভ করুন" চাপুন!'
+                            : 'PC banner added — click Save All Changes above!',
+                          'info'
+                        );
+                      }}
+                      className="min-w-[44px] h-10 px-3.5 rounded-xl bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 flex items-center justify-center gap-1 text-xs font-semibold shrink-0"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{lang === 'bn' ? 'যোগ করুন' : 'Add'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {(form.pcAds || []).length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 dark:border-emerald-900 p-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                    {lang === 'bn'
+                      ? 'এখনো কোনো পিসি ভার্সন ব্যানার আপলোড করা হয়নি। উপরে আপলোড বা URL দিয়ে যোগ করুন।'
+                      : 'No PC/Desktop banners uploaded yet.'}
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-64 overflow-y-auto">
+                    {(form.pcAds || []).map((ad, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200/70 dark:border-emerald-950 text-xs"
+                      >
+                        <img
+                          src={ad.image}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-24 h-12 rounded-lg object-cover bg-slate-200 dark:bg-emerald-950 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                            {lang === 'bn' ? `পিসি ব্যানার #${idx + 1}` : `PC Banner #${idx + 1}`}
+                          </div>
+                          {ad.link && (
+                            <div className="text-[11px] text-slate-500 truncate">{ad.link}</div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = (form.pcAds || []).map((item, i) =>
+                              i === idx ? { ...item, active: item.active === false } : item
+                            );
+                            setForm({ ...form, pcAds: next });
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 ${
+                            ad.active !== false
+                              ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          {ad.active !== false
+                            ? lang === 'bn'
+                              ? 'চালু'
+                              : 'Active'
+                            : lang === 'bn'
+                            ? 'বন্ধ'
+                            : 'Paused'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: lang === 'bn' ? 'পিসি ব্যানার ডিলিট?' : 'Delete PC Banner?',
+                              message:
+                                lang === 'bn'
+                                  ? 'আপনি কি এই পিসি ভার্সনের ব্যানারটি মুছে ফেলতে চান?'
+                                  : 'Remove this PC/Desktop banner?',
+                              tone: 'danger',
+                            });
+                            if (!ok) return;
+                            setForm({
+                              ...form,
+                              pcAds: (form.pcAds || []).filter((_, i) => i !== idx),
+                            });
+                          }}
+                          className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {hasUnsavedChanges && (
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                      {lang === 'bn'
+                        ? 'পিসি ব্যানার পরিবর্তন কার্যকর করতে সেভ করুন।'
+                        : 'Save changes to make PC banner live.'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleSaveAll}
+                      className="min-h-[36px] px-3.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'সেভ করুন' : 'Save'}</span>
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Ad Banners */}
           <div className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-5 space-y-3">
             <div>
               <h3 className="font-display font-bold text-sm sm:text-base flex items-center gap-2">
                 <ImageIcon className="w-4 h-4 text-emerald-700 dark:text-amber-400" />
-                <span>{lang === 'bn' ? 'ব্যানার বিজ্ঞাপন স্লাইডার' : 'Ad Banners'}</span>
+                <span>{lang === 'bn' ? 'ব্যানার বিজ্ঞাপন স্লাইডার (সকল ডিভাইস)' : 'Ad Banners (All Devices)'}</span>
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {lang === 'bn'
@@ -2084,6 +2414,7 @@ export const SiteSettingsControl: React.FC<SiteSettingsControlProps> = ({
                 </div>
               ))}
             </div>
+          </div>
           </div>
         </div>
       )}

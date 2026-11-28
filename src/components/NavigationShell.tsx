@@ -13,6 +13,7 @@ import {
   LogIn,
   Menu,
   MessageCircle,
+  Monitor,
   Moon,
   RefreshCw,
   RotateCcw,
@@ -20,6 +21,7 @@ import {
   Settings,
   ShoppingBag,
   SlidersHorizontal,
+  Smartphone,
   Store,
   Sun,
   Upload,
@@ -40,8 +42,9 @@ import {
   getRoleLabel,
   isMainSuperAdminAccount,
   openExternalUrl,
-  resolveBrandLogo,
+  resolveDesktopBrandLogo,
   resolveFooterSubtitle,
+  resolveMobileBrandLogo,
   resolveNoticeText,
   shareMarketplaceUrl,
   tr,
@@ -118,6 +121,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const [downloadingHtml, setDownloadingHtml] = useState(false);
   const [logoModalOpen, setLogoModalOpen] = useState(false);
+  const [logoTarget, setLogoTarget] = useState<'desktop' | 'mobile'>('mobile');
   const [draftLogoUrl, setDraftLogoUrl] = useState('');
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [savingLogo, setSavingLogo] = useState(false);
@@ -125,14 +129,26 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   const canDownloadSingleHtml = isMainSuperAdmin && isMainSuperAdminAccount(userEmail);
-  const brandLogoSrc = resolveBrandLogo(siteSettings.logo);
+  const desktopLogoSrc = resolveDesktopBrandLogo(siteSettings);
+  const mobileLogoSrc = resolveMobileBrandLogo(siteSettings);
 
-  const openLogoModal = () => {
+  const getRawLogoByTarget = (target: 'desktop' | 'mobile') => {
+    const raw = (target === 'mobile' ? siteSettings.mobileLogo || '' : siteSettings.logo || '').trim();
+    return raw === DEFAULT_BRAND_LOGO ? '' : raw;
+  };
+
+  const openLogoModal = (preferredTarget: 'desktop' | 'mobile' = 'desktop') => {
     if (!canDownloadSingleHtml) return;
-    const raw = (siteSettings.logo || '').trim();
-    setDraftLogoUrl(raw === DEFAULT_BRAND_LOGO ? '' : raw);
+    setLogoTarget(preferredTarget);
+    setDraftLogoUrl(getRawLogoByTarget(preferredTarget));
     setLogoStatus(null);
     setLogoModalOpen(true);
+  };
+
+  const switchLogoModalTarget = (nextTarget: 'desktop' | 'mobile') => {
+    setLogoTarget(nextTarget);
+    setDraftLogoUrl(getRawLogoByTarget(nextTarget));
+    setLogoStatus(null);
   };
 
   const handleSaveLogoUrl = async (nextLogoValue: string) => {
@@ -140,12 +156,18 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
     setSavingLogo(true);
     setLogoStatus(null);
     try {
-      await update(ref(db, 'settings'), { logo: nextLogoValue.trim() });
+      const cleaned = nextLogoValue.trim();
+      const payload = logoTarget === 'mobile' ? { mobileLogo: cleaned } : { logo: cleaned };
+      await update(ref(db, 'settings'), payload);
       setLogoStatus({
         text:
-          lang === 'bn'
-            ? 'অ্যাপ লোগো সফলভাবে আপডেট হয়েছে!'
-            : 'App logo updated successfully!',
+          logoTarget === 'mobile'
+            ? lang === 'bn'
+              ? 'ফোন ভার্সনের লোগো সফলভাবে আপডেট হয়েছে! (শুধু ফোনে দেখাবে)'
+              : 'Mobile phone logo updated! (Shown on phones only)'
+            : lang === 'bn'
+            ? 'পিসি / মেইন লোগো সফলভাবে আপডেট হয়েছে!'
+            : 'Desktop / main logo updated successfully!',
         type: 'success',
       });
     } catch {
@@ -170,10 +192,15 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
     try {
       const { url } = await uploadImageFile(file, siteSettings.imgbbApiKey);
       setDraftLogoUrl(url);
-      await update(ref(db, 'settings'), { logo: url });
+      const payload = logoTarget === 'mobile' ? { mobileLogo: url } : { logo: url };
+      await update(ref(db, 'settings'), payload);
       setLogoStatus({
         text:
-          lang === 'bn'
+          logoTarget === 'mobile'
+            ? lang === 'bn'
+              ? 'ফোন ভার্সনের লোগো আপলোড ও সেভ সম্পন্ন! (পিসিতে দেখাবে না)'
+              : 'Mobile logo uploaded & saved! (Hidden on desktop)'
+            : lang === 'bn'
             ? 'নতুন লোগো আপলোড ও সেভ সম্পন্ন হয়েছে!'
             : 'New logo uploaded & saved!',
         type: 'success',
@@ -312,7 +339,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
         <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200/80 dark:border-emerald-950">
           <div className="relative shrink-0">
             <img
-              src={brandLogoSrc}
+              src={desktopLogoSrc}
               alt={siteSettings.appName || 'Amader Market'}
               referrerPolicy="no-referrer"
               onError={(e) => {
@@ -325,7 +352,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
             {canDownloadSingleHtml && (
               <button
                 type="button"
-                onClick={openLogoModal}
+                onClick={() => openLogoModal('desktop')}
                 aria-label={lang === 'bn' ? 'অ্যাপ লোগো পরিবর্তন করুন' : 'Change App Logo'}
                 title={lang === 'bn' ? 'লোগো আপলোড / পরিবর্তন (মেইন সুপার এডমিন)' : 'Upload / Change Logo (Main Super Admin)'}
                 className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center justify-center shadow-md ring-2 ring-white dark:ring-[#0b1b19]"
@@ -546,7 +573,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
                 className="block rounded-lg focus:outline-none"
               >
                 <img
-                  src={brandLogoSrc}
+                  src={mobileLogoSrc}
                   alt={siteSettings.appName || 'Amader Market'}
                   referrerPolicy="no-referrer"
                   onError={(e) => {
@@ -560,9 +587,9 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
               {canDownloadSingleHtml && (
                 <button
                   type="button"
-                  onClick={openLogoModal}
-                  aria-label={lang === 'bn' ? 'অ্যাপ লোগো আপলোড বা পরিবর্তন করুন' : 'Upload or Change App Logo'}
-                  title={lang === 'bn' ? 'লোগো আপলোড / পরিবর্তন (সুপার এডমিন)' : 'Upload / Change Logo (Main Super Admin)'}
+                  onClick={() => openLogoModal('mobile')}
+                  aria-label={lang === 'bn' ? 'ফোন / অ্যাপ লোগো আপলোড বা পরিবর্তন করুন' : 'Upload or Change Phone / App Logo'}
+                  title={lang === 'bn' ? 'ফোন / পিসি লোগো আপলোড (মেইন সুপার এডমিন)' : 'Upload Phone / Desktop Logo (Main Super Admin)'}
                   className="absolute -bottom-1.5 -right-1.5 w-5 h-5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center justify-center shadow-md ring-2 ring-white dark:ring-[#0b1b19]"
                 >
                   <Camera className="w-2.5 h-2.5" />
@@ -785,7 +812,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
                   />
                 ) : (
                   <img
-                    src={brandLogoSrc}
+                    src={mobileLogoSrc}
                     alt={siteSettings.appName || 'Amader Market'}
                     referrerPolicy="no-referrer"
                     onError={(e) => {
@@ -1008,7 +1035,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
         </div>
       )}
 
-      {/* Main Super Admin Quick Logo Upload Modal */}
+      {/* Main Super Admin Quick Logo Upload Modal (PC vs Mobile Phone Logo) */}
       {canDownloadSingleHtml && logoModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4">
           <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#0b1b19] p-5 border border-slate-200 dark:border-emerald-900 shadow-2xl space-y-4">
@@ -1029,9 +1056,40 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
               </button>
             </div>
 
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900">
+              <button
+                type="button"
+                onClick={() => switchLogoModalTarget('desktop')}
+                className={`min-h-[38px] px-2.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  logoTarget === 'desktop'
+                    ? 'bg-emerald-800 text-white dark:bg-amber-500 dark:text-slate-950 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'bn' ? 'পিসি / মেইন লোগো' : 'PC / Main Logo'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchLogoModalTarget('mobile')}
+                className={`min-h-[38px] px-2.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  logoTarget === 'mobile'
+                    ? 'bg-emerald-800 text-white dark:bg-amber-500 dark:text-slate-950 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'bn' ? 'ফোন ভার্সন লোগো' : 'Phone Logo'}</span>
+              </button>
+            </div>
+
             <div className="flex items-center gap-4 p-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900">
               <img
-                src={resolveBrandLogo(draftLogoUrl || siteSettings.logo)}
+                src={
+                  logoTarget === 'mobile'
+                    ? draftLogoUrl.trim() || mobileLogoSrc
+                    : draftLogoUrl.trim() || desktopLogoSrc
+                }
                 alt={siteSettings.appName || 'Amader Market'}
                 referrerPolicy="no-referrer"
                 onError={(e) => {
@@ -1043,12 +1101,22 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
               />
               <div className="min-w-0 flex-1 space-y-1">
                 <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                  {lang === 'bn' ? 'সরাসরি নতুন লোগো আপলোড করুন' : 'Upload a New Brand Logo'}
+                  {logoTarget === 'mobile'
+                    ? lang === 'bn'
+                      ? 'ফোন ভার্সনের আলাদা লোগো'
+                      : 'Mobile Phone Logo Only'
+                    : lang === 'bn'
+                    ? 'পিসি / ডেস্কটপ ও মেইন লোগো'
+                    : 'PC / Desktop & Default Logo'}
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {lang === 'bn'
-                    ? 'আপলোড করলেই লাইভ সাইট ও ডাউনলোডেড index.html সব জায়গায় দেখাবে।'
-                    : 'Updates both live site and standalone index.html immediately.'}
+                  {logoTarget === 'mobile'
+                    ? lang === 'bn'
+                      ? 'এখানে আপলোড করলে শুধু ফোনের ভার্সনে দেখাবে — পিসি ভার্সনে দেখাবে না।'
+                      : 'Displays ONLY on mobile phones — hidden on PC/desktop.'
+                    : lang === 'bn'
+                    ? 'পিসি ভার্সনে দেখাবে (এবং ফোন লোগো আলাদা না দিলে ফোনেও ফলোব্যাক হিসেবে দেখাবে)।'
+                    : 'Shown on desktop PC (and mobile fallback if no phone logo is set).'}
                 </p>
               </div>
             </div>
@@ -1064,9 +1132,13 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
                   ? lang === 'bn'
                     ? 'আপলোড হচ্ছে...'
                     : 'Uploading...'
+                  : logoTarget === 'mobile'
+                  ? lang === 'bn'
+                    ? 'গ্যালারি থেকে ফোন লোগো আপলোড করুন'
+                    : 'Upload Phone Logo from Device'
                   : lang === 'bn'
-                  ? 'গ্যালারি / ফাইল থেকে লোগো আপলোড করুন'
-                  : 'Upload Logo from Device'}
+                  ? 'গ্যালারি থেকে পিসি/মেইন লোগো আপলোড করুন'
+                  : 'Upload PC / Main Logo from Device'}
               </span>
               <input
                 type="file"
@@ -1124,7 +1196,15 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
                 className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-emerald-950/60 disabled:opacity-60"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'ডিফল্ট লোগো' : 'Reset Default'}</span>
+                <span>
+                  {logoTarget === 'mobile'
+                    ? lang === 'bn'
+                      ? 'ফোন লোগো মুছুন'
+                      : 'Clear Phone Logo'
+                    : lang === 'bn'
+                    ? 'ডিফল্ট লোগো'
+                    : 'Reset Default'}
+                </span>
               </button>
               <button
                 type="button"

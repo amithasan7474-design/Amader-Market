@@ -3,12 +3,149 @@ import type {
   ActivityLogItem,
   AppNotification,
   HouseItem,
+  LangCode,
   OrderItem,
   SiteSettings,
   UserProfile,
   WifiCardCodeItem,
 } from '../types/marketplace';
 import { isMainSuperAdminAccount } from '../utils/i18n';
+
+const BN_DIGIT_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+const EN_TO_BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+
+function toAsciiDigits(text: string): string {
+  return (text || '').replace(/[০-৯]/g, (d) => BN_DIGIT_MAP[d] ?? d);
+}
+
+function toLocalizedDigits(num: number, lang: LangCode): string {
+  const s = String(Math.max(0, Math.floor(num)));
+  if (lang !== 'bn') return s;
+  return s.replace(/\d/g, (d) => EN_TO_BN_DIGITS[Number(d)] ?? d);
+}
+
+/**
+ * Parses validity text like "30 Days", "১৫ দিন", "7d", "24 Hours", "1 Month", "15"
+ * into duration in milliseconds. Returns null if unbounded/unparseable.
+ */
+export function parseValidityDurationMs(rawValidity?: string | null): number | null {
+  const normalized = toAsciiDigits((rawValidity || '').trim()).toLowerCase();
+  if (!normalized) return null;
+  if (/(unlimited|lifetime|আনলিমিটেড|আজীবন|স্থায়ী)/i.test(normalized)) {
+    return null;
+  }
+
+  const match = normalized.match(/(\d+(?:\.\d+)?)\s*([^\d\s.,/|-]+)?/);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+
+  const unitToken = (match[2] || '').trim();
+  const fullAfter = normalized.slice((match.index || 0) + match[1].length).trim();
+  const unitSource = unitToken || fullAfter;
+
+  const MINUTE_MS = 60 * 1000;
+  const HOUR_MS = 60 * MINUTE_MS;
+  const DAY_MS = 24 * HOUR_MS;
+
+  if (/^(m|min|mins|minute|minutes|মিনিট)/i.test(unitSource)) {
+    return Math.round(amount * MINUTE_MS);
+  }
+  if (/^(h|hr|hrs|hour|hours|ঘণ্টা|ঘন্টা)/i.test(unitSource)) {
+    return Math.round(amount * HOUR_MS);
+  }
+  if (/^(w|wk|wks|week|weeks|সপ্তাহ)/i.test(unitSource)) {
+    return Math.round(amount * 7 * DAY_MS);
+  }
+  if (/^(mo|mos|mon|month|months|মাস|মাসের)/i.test(unitSource)) {
+    return Math.round(amount * 30 * DAY_MS);
+  }
+  if (/^(y|yr|yrs|year|years|বছর|বছরের|বৎসর)/i.test(unitSource)) {
+    return Math.round(amount * 365 * DAY_MS);
+  }
+  // Default unit for bare numbers or "day/days/দিন/দিনের/ডেইজ"
+  return Math.round(amount * DAY_MS);
+}
+
+export function getWifiCardExpiryTimestamp(
+  order: OrderItem,
+  houses: HouseItem[] = []
+): number | null {
+  if (order.cardExpiresAt && Number(order.cardExpiresAt) > 0) {
+    return Number(order.cardExpiresAt);
+  }
+  const deliveredAt = Number(order.cardDeliveredAt || order.paymentVerifiedAt || 0);
+  if (!deliveredAt) return null;
+
+  if (Array.isArray(order.cardItems) && order.cardItems.length > 0) {
+    const itemExpiries = order.cardItems
+      .map((ci) => {
+        if (ci.expiresAt && Number(ci.expiresAt) > 0) return Number(ci.expiresAt);
+        const h = houses.find((x) => x.id === ci.houseId);
+        const ms = parseValidityDurationMs(ci.validity || h?.data?.offerValidity);
+        return ms ? deliveredAt + ms : 0;
+      })
+      .filter((v) => v > 0);
+    if (itemExpiries.length > 0) {
+      return Math.max(...itemExpiries);
+    }
+  }
+
+  const product = order.houseId ? houses.find((h) => h.id === order.houseId) : undefined;
+  const validityText = order.cardValidity || product?.data?.offerValidity || '';
+  const durationMs = parseValidityDurationMs(validityText);
+  return durationMs ? deliveredAt + durationMs : null;
+}
+
+export function isWifiCardOrderExpired(
+  order: OrderItem,
+  houses: HouseItem[] = [],
+  nowMs = Date.now()
+): boolean {
+  const exp = getWifiCardExpiryTimestamp(order, houses);
+  return Boolean(exp && nowMs >= exp);
+}
+
+export function formatRemainingExpiryText(
+  expiresAt: number,
+  lang: LangCode,
+  nowMs = Date.now()
+): string {
+  const diff = Math.max(0, expiresAt - nowMs);
+  if (diff <= 0) {
+    return lang === 'bn' ? 'মেয়াদ শেষ' : 'Expired';
+  }
+  const totalMins = Math.floor(diff / (60 * 1000));
+  const days = Math.floor(totalMins / (60 * 24));
+  const hours = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+
+  if (days >= 1) {
+    return lang === 'bn'
+      ? `${toLocalizedDigits(days, 'bn')} দিন ${toLocalizedDigits(hours, 'bn')} ঘণ্টা`
+      : `${days}d ${hours}h`;
+  }
+  if (hours >= 1) {
+    return lang === 'bn'
+      ? `${toLocalizedDigits(hours, 'bn')} ঘণ্টা ${toLocalizedDigits(mins, 'bn')} মিনিট`
+      : `${hours}h ${mins}m`;
+  }
+  return lang === 'bn'
+    ? `${toLocalizedDigits(Math.max(1, mins), 'bn')} মিনিট`
+    : `${Math.max(1, mins)}m`;
+}
 
 export function normalizeWifiCode(raw: string): string {
   return (raw || '').trim().replace(/\s+/g, ' ');
@@ -134,15 +271,22 @@ export async function syncHouseWifiCardStock(
   houseId: string
 ): Promise<{ availableCount: number; soldCount: number; totalCount: number }> {
   if (!houseId) return { availableCount: 0, soldCount: 0, totalCount: 0 };
-  const snap = await get(ref(db, `wifi_card_vault/${houseId}/codes`));
-  const raw = (snap.val() || {}) as Record<string, WifiCardCodeItem>;
-  const list = Object.values(raw);
+  const snap = await get(ref(db, `wifi_card_vault/${houseId}`));
+  const vaultVal = (snap.val() || {}) as {
+    codes?: Record<string, WifiCardCodeItem>;
+    sold_history?: Record<string, WifiCardCodeItem>;
+  };
+  const codesList = Object.values(vaultVal.codes || {});
+  const soldHistoryList = Object.values(vaultVal.sold_history || {});
+
   let availableCount = 0;
-  let soldCount = 0;
-  list.forEach((item) => {
-    if (item && item.status === 'sold') soldCount += 1;
-    else if (item && item.status === 'available') availableCount += 1;
+  let legacySoldCount = 0;
+  codesList.forEach((item) => {
+    if (!item || !item.code) return;
+    if (item.status === 'sold') legacySoldCount += 1;
+    else availableCount += 1;
   });
+  const soldCount = legacySoldCount + soldHistoryList.filter((x) => x && x.code).length;
   const totalCount = availableCount + soldCount;
 
   await update(ref(db, `houses/${houseId}/data`), {
@@ -173,9 +317,17 @@ export async function addWifiCardCodesToVault(
     return { addedCount: 0, duplicateInputs: [], alreadyInVault: [] };
   }
 
-  const snap = await get(ref(db, `wifi_card_vault/${houseId}/codes`));
-  const raw = (snap.val() || {}) as Record<string, WifiCardCodeItem>;
-  const existing = Object.keys(raw).map((k) => ({ ...raw[k], id: k }));
+  const snap = await get(ref(db, `wifi_card_vault/${houseId}`));
+  const vaultVal = (snap.val() || {}) as {
+    codes?: Record<string, WifiCardCodeItem>;
+    sold_history?: Record<string, WifiCardCodeItem>;
+  };
+  const rawCodesMap = vaultVal.codes || {};
+  const rawSoldMap = vaultVal.sold_history || {};
+  const existing: WifiCardCodeItem[] = [
+    ...Object.keys(rawCodesMap).map((k) => ({ ...rawCodesMap[k], id: k })),
+    ...Object.keys(rawSoldMap).map((k) => ({ ...rawSoldMap[k], id: k })),
+  ];
 
   const analysis = analyzeBatchDuplicates(rawCodes, existing);
   if (analysis.uniqueValid.length === 0) {
@@ -312,12 +464,21 @@ export async function deliverWifiCardForOrder(params: {
     }
   }
 
-  // Step 1: Idempotent atomic lock on the order node (auto-recovers stale locks older than 15s)
+  // Step 1: Verify order exists & acquire idempotent atomic lock (recovers stale locks > 15s)
   const orderRef = ref(db, `orders/${order.orderId}`);
+  const preOrderSnap = await get(orderRef);
+  if (!preOrderSnap.exists()) {
+    return { ok: false, reason: 'error' };
+  }
+
   const lockNow = Date.now();
   let lockConflict: 'already_delivered' | 'in_progress' | null = null;
   const lockTx = await runTransaction(orderRef, (current: OrderItem | null) => {
-    if (!current) return current;
+    lockConflict = null;
+    if (current === null) {
+      // Allow Firebase to retry with server data on local cache miss
+      return null;
+    }
     if (current.cardDeliveredAt || (current.assignedCardCodes && current.assignedCardCodes.length > 0)) {
       lockConflict = 'already_delivered';
       return; // Abort
@@ -342,6 +503,7 @@ export async function deliverWifiCardForOrder(params: {
     houseId: string;
     title: string;
     codes: string[];
+    claimedEntries: Array<{ key: string; item: WifiCardCodeItem }>;
     validity?: string;
     dataDetails?: string;
     remainingAfter: number;
@@ -349,75 +511,77 @@ export async function deliverWifiCardForOrder(params: {
 
   try {
     // Step 2: Atomic transaction per card product vault to claim exact `qty` unused codes
+    // and REMOVE claimed codes from the post's active codes pool (`wifi_card_vault/{houseId}/codes`)
     for (const item of targetProducts) {
       const vaultRef = ref(db, `wifi_card_vault/${item.houseId}/codes`);
-      let claimedCodes: string[] = [];
+      const preVaultSnap = await get(vaultRef);
+      const preVaultMap = (preVaultSnap.val() || {}) as Record<string, WifiCardCodeItem>;
+      const preAvailable = Object.entries(preVaultMap).filter(
+        ([, val]) => val && val.code && val.status !== 'sold'
+      );
+
+      let claimedEntries: Array<{ key: string; item: WifiCardCodeItem }> = [];
       let remainingAfter = 0;
-      let insufficient = false;
+      let insufficient = preAvailable.length < item.qty;
       const now = Date.now();
 
-      const vaultTx = await runTransaction(vaultRef, (current: Record<string, WifiCardCodeItem> | null) => {
-        if (!current) {
-          insufficient = true;
-          return; // Abort
-        }
-        const entries = Object.entries(current).filter(
-          ([, val]) => val && val.status === 'available'
-        );
-        // Sort FIFO by addedAt so oldest uploaded codes are issued first
-        entries.sort((a, b) => (Number(a[1].addedAt) || 0) - (Number(b[1].addedAt) || 0));
+      const vaultTx = insufficient
+        ? { committed: false }
+        : await runTransaction(vaultRef, (current: Record<string, WifiCardCodeItem> | null) => {
+            insufficient = false;
+            claimedEntries = [];
+            if (current === null) {
+              // On local cache miss, returning null makes Firebase verify against server & retry
+              return null;
+            }
+            const entries = Object.entries(current).filter(
+              ([, val]) => val && val.code && val.status !== 'sold'
+            );
+            // Sort FIFO by addedAt so oldest uploaded codes are issued first
+            entries.sort((a, b) => (Number(a[1].addedAt) || 0) - (Number(b[1].addedAt) || 0));
 
-        if (entries.length < item.qty) {
-          insufficient = true;
-          return; // Abort
-        }
+            if (entries.length < item.qty) {
+              insufficient = true;
+              return; // Abort
+            }
 
-        const chosen = entries.slice(0, item.qty);
-        const nextMap: Record<string, WifiCardCodeItem> = { ...current };
-        claimedCodes = [];
+            const chosen = entries.slice(0, item.qty);
+            const nextMap: Record<string, WifiCardCodeItem> = { ...current };
 
-        chosen.forEach(([key, codeObj]) => {
-          claimedCodes.push(codeObj.code);
-          nextMap[key] = {
-            ...codeObj,
-            status: 'sold',
-            orderId: order.orderId,
-            buyerUid: order.userId || '',
-            buyerName: order.name || '',
-            buyerEmail: order.userEmail || '',
-            soldAt: now,
-            deliveredBy: verifierUid,
-          };
-        });
+            chosen.forEach(([key, codeObj]) => {
+              claimedEntries.push({ key, item: codeObj });
+              // Remove delivered code completely from the post's active code pool
+              delete nextMap[key];
+            });
 
-        remainingAfter = entries.length - chosen.length;
-        return nextMap;
-      });
+            remainingAfter = entries.length - chosen.length;
+            return Object.keys(nextMap).length > 0 ? nextMap : null;
+          });
 
-      if (!vaultTx.committed || insufficient || claimedCodes.length < item.qty) {
+      if (!vaultTx.committed || insufficient || claimedEntries.length < item.qty) {
         // Rollback any previously claimed vaults in this multi-item cart order if one item ran out
         for (const prevItem of allocatedPerProduct) {
-          await runTransaction(ref(db, `wifi_card_vault/${prevItem.houseId}/codes`), (curr: Record<string, WifiCardCodeItem> | null) => {
-            if (!curr) return curr;
-            const next = { ...curr };
-            Object.entries(next).forEach(([k, v]) => {
-              if (v && v.orderId === order.orderId && prevItem.codes.includes(v.code)) {
-                next[k] = {
-                  ...v,
-                  status: 'available',
-                  orderId: '',
-                  buyerUid: '',
-                  buyerName: '',
-                  buyerEmail: '',
-                  soldAt: 0,
-                  deliveredBy: '',
-                };
-              }
-            });
-            return next;
+          const restoreCodes: Record<string, WifiCardCodeItem> = {};
+          const removeHistory: Record<string, null> = {};
+          prevItem.claimedEntries.forEach(({ key, item: orig }) => {
+            restoreCodes[key] = {
+              ...orig,
+              status: 'available',
+              orderId: '',
+              buyerUid: '',
+              buyerName: '',
+              buyerEmail: '',
+              soldAt: 0,
+              deliveredBy: '',
+            };
+            removeHistory[key] = null;
           });
+          await update(ref(db, `wifi_card_vault/${prevItem.houseId}/codes`), restoreCodes);
+          await update(ref(db, `wifi_card_vault/${prevItem.houseId}/sold_history`), removeHistory);
           await syncHouseWifiCardStock(prevItem.houseId);
         }
+
+        await syncHouseWifiCardStock(item.houseId);
 
         // Release order lock & flag out_of_stock
         await update(orderRef, {
@@ -444,10 +608,30 @@ export async function deliverWifiCardForOrder(params: {
         };
       }
 
+      // Archive delivered code(s) into sold_history for audit trail while keeping post pool clean
+      const soldHistoryUpdates: Record<string, Omit<WifiCardCodeItem, 'id'>> = {};
+      claimedEntries.forEach(({ key, item: orig }) => {
+        soldHistoryUpdates[key] = {
+          code: orig.code,
+          normalizedCode: orig.normalizedCode || normalizeWifiCode(orig.code),
+          status: 'sold',
+          addedAt: orig.addedAt || now,
+          addedBy: orig.addedBy || '',
+          orderId: order.orderId,
+          buyerUid: order.userId || '',
+          buyerName: order.name || '',
+          buyerEmail: order.userEmail || '',
+          soldAt: now,
+          deliveredBy: verifierUid,
+        };
+      });
+      await update(ref(db, `wifi_card_vault/${item.houseId}/sold_history`), soldHistoryUpdates);
+
       allocatedPerProduct.push({
         houseId: item.houseId,
         title: item.house?.data?.title || order.productTitle || 'Wi-Fi Bazar Card',
-        codes: claimedCodes,
+        codes: claimedEntries.map((c) => c.item.code),
+        claimedEntries,
         validity: item.house?.data?.offerValidity || '',
         dataDetails: item.house?.data?.wifiCardDataDetails || '',
         remainingAfter,
@@ -485,6 +669,28 @@ export async function deliverWifiCardForOrder(params: {
     const primary = allocatedPerProduct[0];
     const now = Date.now();
 
+    const cardItemsWithExpiry = allocatedPerProduct.map((a) => {
+      const durationMs = parseValidityDurationMs(a.validity);
+      const itemExpiresAt = durationMs ? now + durationMs : 0;
+      return {
+        houseId: a.houseId,
+        title: a.title,
+        codes: a.codes,
+        validity: a.validity || '',
+        dataDetails: a.dataDetails || '',
+        expiresAt: itemExpiresAt,
+      };
+    });
+    const maxCardExpiresAt = cardItemsWithExpiry.reduce(
+      (maxExp, ci) => Math.max(maxExp, Number(ci.expiresAt) || 0),
+      0
+    );
+    const primaryValidityText = primary?.validity || order.cardValidity || '';
+    const primaryDurationMs = parseValidityDurationMs(primaryValidityText);
+    const cardValidityDays = primaryDurationMs
+      ? Math.round((primaryDurationMs / (24 * 60 * 60 * 1000)) * 10) / 10
+      : 0;
+
     const commissionRate = Math.max(0, Math.min(50, Number(siteSettings.sellerCommissionPercent) || 0));
     const grossTotal = Number(order.totalPrice) || 0;
     const commissionAmount = commissionRate > 0 ? Math.round((grossTotal * commissionRate) / 100) : 0;
@@ -498,15 +704,11 @@ export async function deliverWifiCardForOrder(params: {
       cardDeliveryStatus: 'delivered',
       assignedCardCodes: allCodes,
       assignedCardCode: allCodes[0] || '',
-      cardValidity: primary?.validity || '',
+      cardValidity: primaryValidityText,
+      cardValidityDays,
+      cardExpiresAt: maxCardExpiresAt,
       wifiCardDataDetails: primary?.dataDetails || '',
-      cardItems: allocatedPerProduct.map((a) => ({
-        houseId: a.houseId,
-        title: a.title,
-        codes: a.codes,
-        validity: a.validity || '',
-        dataDetails: a.dataDetails || '',
-      })),
+      cardItems: cardItemsWithExpiry,
       cardDeliveredAt: now,
       cardDeliveringLock: false,
       cardDeliveringLockAt: 0,

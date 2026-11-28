@@ -47,6 +47,7 @@ export interface AdBanner {
   image: string;
   link?: string;
   active?: boolean;
+  targetDevice?: 'all' | 'desktop' | 'mobile';
 }
 
 export interface Coupon {
@@ -75,6 +76,7 @@ export interface SiteSettings {
   appName: string;
   loadingText?: string;
   logo?: string;
+  mobileLogo?: string;
   footerLogo?: string;
   footerTitle?: string;
   footerSubtitle?: string;
@@ -143,6 +145,7 @@ export interface SiteSettings {
   categories?: string[];
   telecomCategories?: string[];
   ads?: AdBanner[];
+  pcAds?: AdBanner[];
   coupons?: Coupon[];
   globalFontSize?: number;
   enableWallet?: boolean;
@@ -325,6 +328,8 @@ export interface OrderItem {
   promoDiscount?: number;
   hiddenFromAdmin?: boolean;
   adminDeletedAt?: number;
+  hiddenFromBuyer?: boolean;
+  buyerDeletedAt?: number;
   updatedAt?: number;
   paymentVerified?: boolean;
   paymentVerifiedAt?: number;
@@ -333,6 +338,8 @@ export interface OrderItem {
   assignedCardCodes?: string[];
   assignedCardCode?: string;
   cardValidity?: string;
+  cardValidityDays?: number;
+  cardExpiresAt?: number;
   wifiCardDataDetails?: string;
   cardDeliveredAt?: number;
   cardDeliveringLock?: boolean;
@@ -344,6 +351,7 @@ export interface OrderItem {
     codes: string[];
     validity?: string;
     dataDetails?: string;
+    expiresAt?: number;
   }>;
 }
 
