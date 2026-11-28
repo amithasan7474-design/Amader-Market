@@ -59,7 +59,9 @@ export interface Coupon {
 export interface SiteSettings {
   defaultTheme?: ThemeMode;
   enableCampaign11?: boolean;
+  campaign11V2Enabled?: boolean;
   campaign11Title?: string;
+  campaign11TitleEn?: string;
   campaign11DurationHours?: number;
   campaign11EndTime?: number;
   enableFlashSale?: boolean;
@@ -76,7 +78,9 @@ export interface SiteSettings {
   footerLogo?: string;
   footerTitle?: string;
   footerSubtitle?: string;
+  footerSubtitleEn?: string;
   footerDesc?: string;
+  footerDescEn?: string;
   facebook?: string;
   youtube?: string;
   contactEmail?: string;
@@ -90,8 +94,10 @@ export interface SiteSettings {
   showFloatingWhatsapp?: boolean;
   footerCustomized?: boolean;
   topSloganText?: string;
+  topSloganTextEn?: string;
   topSloganActive?: boolean;
   digitalLoginWarning?: string;
+  digitalLoginWarningEn?: string;
   androidAppLink?: string;
   androidBtnText?: string;
   iosAppLink?: string;
@@ -102,12 +108,14 @@ export interface SiteSettings {
   totalSalesAmount?: number;
   totalProfitAmount?: number;
   noticeText?: string;
+  noticeTextEn?: string;
   noticeActive?: boolean;
   noticeSpeed?: 'super_slow' | 'slow' | 'normal' | 'fast';
   enableCOD?: boolean;
   enableAdvance?: boolean;
   enableTelecomSection?: boolean;
   enableDataPackageSelling?: boolean;
+  enableWifiCardSection?: boolean;
   maintenance?: boolean;
   registration?: boolean;
   showClock?: boolean;
@@ -116,6 +124,11 @@ export interface SiteSettings {
   advanceBkashType?: string;
   advanceNagad?: string;
   advanceNagadType?: string;
+  advanceRocket?: string;
+  advanceRocketType?: string;
+  enableSslcommerz?: boolean;
+  sslcommerzStoreLabel?: string;
+  sellerCommissionPercent?: number;
   storeBkash?: string;
   storeBkashType?: string;
   storeNagad?: string;
@@ -137,6 +150,8 @@ export interface SiteSettings {
   imgbbApiKey?: string;
   enableStaffSuperAdminChat?: boolean;
   showHeroCard?: boolean;
+  showControlExternalLink?: boolean;
+  controlExternalUrl?: string;
   mainSuperAdminSupportPhone?: string;
   assistantSuperAdminSupportPhone?: string;
 }
@@ -192,9 +207,17 @@ export interface HouseData {
     | 'clothing_size'
     | 'telecom'
     | 'vip_sim'
-    | 'data_package';
+    | 'data_package'
+    | 'wifi_bazar_card';
   telecomCompany?: string;
   offerValidity?: string;
+  wifiCardDataDetails?: string;
+  wifiCardStatus?: 'active' | 'inactive';
+  wifiCardMeta?: {
+    availableCount: number;
+    soldCount: number;
+    totalCount: number;
+  };
   saleType?: 'regular' | 'flash';
   flashPrice?: number;
   flashDuration?: number;
@@ -303,6 +326,25 @@ export interface OrderItem {
   hiddenFromAdmin?: boolean;
   adminDeletedAt?: number;
   updatedAt?: number;
+  paymentVerified?: boolean;
+  paymentVerifiedAt?: number;
+  paymentVerifiedBy?: string;
+  cardDeliveryStatus?: 'pending' | 'delivered' | 'out_of_stock' | 'failed' | 'rejected';
+  assignedCardCodes?: string[];
+  assignedCardCode?: string;
+  cardValidity?: string;
+  wifiCardDataDetails?: string;
+  cardDeliveredAt?: number;
+  cardDeliveringLock?: boolean;
+  cardDeliveringLockAt?: number;
+  commissionAmount?: number;
+  cardItems?: Array<{
+    houseId: string;
+    title: string;
+    codes: string[];
+    validity?: string;
+    dataDetails?: string;
+  }>;
 }
 
 export interface UserProfile {
@@ -405,3 +447,49 @@ export interface AdminActionRequest {
   timestamp: number;
 }
 
+export interface WifiCardCodeItem {
+  id: string;
+  code: string;
+  normalizedCode: string;
+  status: 'available' | 'sold';
+  orderId?: string;
+  buyerUid?: string;
+  buyerName?: string;
+  buyerEmail?: string;
+  addedAt: number;
+  addedBy?: string;
+  soldAt?: number;
+  deliveredBy?: string;
+}
+
+export interface AppNotification {
+  id: string;
+  uid: string;
+  type:
+    | 'card_approved'
+    | 'card_rejected'
+    | 'card_pending'
+    | 'card_delivered'
+    | 'card_out_of_stock'
+    | 'new_card_order';
+  titleBn: string;
+  titleEn: string;
+  messageBn: string;
+  messageEn: string;
+  orderId?: string;
+  houseId?: string;
+  read?: boolean;
+  createdAt: number;
+}
+
+export interface ActivityLogItem {
+  id: string;
+  action: string;
+  actorUid?: string;
+  actorName?: string;
+  actorEmail?: string;
+  targetId?: string;
+  targetTitle?: string;
+  details?: string;
+  createdAt: number;
+}

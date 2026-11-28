@@ -1,33 +1,48 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Camera,
+  Check,
   Download,
   ExternalLink,
+  FileCode2,
   Heart,
   Home,
   Languages,
   LayoutGrid,
+  Loader2,
   LogIn,
   Menu,
   MessageCircle,
   Moon,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   ShoppingBag,
   SlidersHorizontal,
   Store,
   Sun,
+  Upload,
   User,
   WifiOff,
   X,
 } from 'lucide-react';
+import { db, ref, update } from '../services/firebase';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { uploadImageFile } from '../utils/imageUpload';
+import { downloadSingleIndexHtml } from '../utils/singleFileDownload';
 import type { AppView, LangCode, SiteSettings, ThemeMode, UserProfile, UserRole } from '../types/marketplace';
 import {
+  DEFAULT_BRAND_LOGO,
+  getCategoryLabel,
   getCurrentAppBaseUrl,
   getCurrentDisplayHost,
   getRoleLabel,
+  isMainSuperAdminAccount,
   openExternalUrl,
+  resolveBrandLogo,
+  resolveFooterSubtitle,
+  resolveNoticeText,
   shareMarketplaceUrl,
   tr,
 } from '../utils/i18n';
@@ -101,7 +116,90 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
+  const [downloadingHtml, setDownloadingHtml] = useState(false);
+  const [logoModalOpen, setLogoModalOpen] = useState(false);
+  const [draftLogoUrl, setDraftLogoUrl] = useState('');
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [savingLogo, setSavingLogo] = useState(false);
+  const [logoStatus, setLogoStatus] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+
+  const canDownloadSingleHtml = isMainSuperAdmin && isMainSuperAdminAccount(userEmail);
+  const brandLogoSrc = resolveBrandLogo(siteSettings.logo);
+
+  const openLogoModal = () => {
+    if (!canDownloadSingleHtml) return;
+    const raw = (siteSettings.logo || '').trim();
+    setDraftLogoUrl(raw === DEFAULT_BRAND_LOGO ? '' : raw);
+    setLogoStatus(null);
+    setLogoModalOpen(true);
+  };
+
+  const handleSaveLogoUrl = async (nextLogoValue: string) => {
+    if (!canDownloadSingleHtml) return;
+    setSavingLogo(true);
+    setLogoStatus(null);
+    try {
+      await update(ref(db, 'settings'), { logo: nextLogoValue.trim() });
+      setLogoStatus({
+        text:
+          lang === 'bn'
+            ? 'অ্যাপ লোগো সফলভাবে আপডেট হয়েছে!'
+            : 'App logo updated successfully!',
+        type: 'success',
+      });
+    } catch {
+      setLogoStatus({
+        text:
+          lang === 'bn'
+            ? 'লোগো সেভ করা যায়নি। আবার চেষ্টা করুন।'
+            : 'Failed to save logo. Please try again.',
+        type: 'error',
+      });
+    } finally {
+      setSavingLogo(false);
+    }
+  };
+
+  const handleLogoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !canDownloadSingleHtml) return;
+    setUploadingLogo(true);
+    setLogoStatus(null);
+    try {
+      const { url } = await uploadImageFile(file, siteSettings.imgbbApiKey);
+      setDraftLogoUrl(url);
+      await update(ref(db, 'settings'), { logo: url });
+      setLogoStatus({
+        text:
+          lang === 'bn'
+            ? 'নতুন লোগো আপলোড ও সেভ সম্পন্ন হয়েছে!'
+            : 'New logo uploaded & saved!',
+        type: 'success',
+      });
+    } catch {
+      setLogoStatus({
+        text:
+          lang === 'bn'
+            ? 'লোগো আপলোড ব্যর্থ হয়েছে।'
+            : 'Logo upload failed.',
+        type: 'error',
+      });
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const handleDownloadSingleHtml = async () => {
+    if (!canDownloadSingleHtml || downloadingHtml) return;
+    setDownloadingHtml(true);
+    try {
+      await downloadSingleIndexHtml(lang, undefined, userEmail);
+    } finally {
+      setDownloadingHtml(false);
+    }
+  };
 
   useEffect(() => {
     const isTextField = (el: EventTarget | null): el is HTMLElement => {
@@ -162,6 +260,10 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
   useEffect(() => {
     const w = window as unknown as { __amaderCloseShellOverlay?: () => boolean };
     w.__amaderCloseShellOverlay = () => {
+      if (logoModalOpen) {
+        setLogoModalOpen(false);
+        return true;
+      }
       if (showIOSGuide) {
         setShowIOSGuide(false);
         return true;
@@ -179,9 +281,10 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
     return () => {
       delete w.__amaderCloseShellOverlay;
     };
-  }, [drawerOpen, mobileSearchOpen, showIOSGuide]);
+  }, [drawerOpen, logoModalOpen, mobileSearchOpen, showIOSGuide]);
 
   const categories = siteSettings.categories || [];
+  const displayNotice = resolveNoticeText(siteSettings, lang);
 
   const navItems: { id: AppView; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'home', label: tr(lang, 'home'), icon: <Home className="w-5 h-5" /> },
@@ -207,11 +310,30 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
       {/* Desktop Left Navigation Rail */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-[#0b1b19] border-r border-slate-200 dark:border-emerald-950 z-30">
         <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200/80 dark:border-emerald-950">
-          <img
-            src="/pwa-192x192.png"
-            alt="Amader Market"
-            className="w-10 h-10 rounded-xl object-cover shrink-0 border border-amber-500/30"
-          />
+          <div className="relative shrink-0">
+            <img
+              src={brandLogoSrc}
+              alt={siteSettings.appName || 'Amader Market'}
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                  e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                }
+              }}
+              className="w-10 h-10 rounded-xl object-cover border border-amber-500/30"
+            />
+            {canDownloadSingleHtml && (
+              <button
+                type="button"
+                onClick={openLogoModal}
+                aria-label={lang === 'bn' ? 'অ্যাপ লোগো পরিবর্তন করুন' : 'Change App Logo'}
+                title={lang === 'bn' ? 'লোগো আপলোড / পরিবর্তন (মেইন সুপার এডমিন)' : 'Upload / Change Logo (Main Super Admin)'}
+                className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center justify-center shadow-md ring-2 ring-white dark:ring-[#0b1b19]"
+              >
+                <Camera className="w-3 h-3" />
+              </button>
+            )}
+          </div>
           <div className="min-w-0">
             <div className="font-display font-bold text-base tracking-tight text-emerald-950 dark:text-amber-300 truncate">
               {siteSettings.appName || 'Amader Market'}
@@ -304,7 +426,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
                       : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-emerald-950/40'
                   }`}
                 >
-                  {cat}
+                  {getCategoryLabel(cat, lang)}
                 </button>
               ))}
             </div>
@@ -374,6 +496,30 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
               <span>{tr(lang, 'install_app')}</span>
             </button>
           )}
+
+          {canDownloadSingleHtml && (
+            <button
+              type="button"
+              disabled={downloadingHtml}
+              onClick={handleDownloadSingleHtml}
+              className="w-full min-h-[40px] px-3 flex items-center justify-center gap-2 rounded-xl border border-emerald-700/40 dark:border-amber-400/40 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-900 dark:text-amber-300 font-semibold text-xs hover:bg-emerald-100/80 dark:hover:bg-emerald-900/50 transition-colors disabled:opacity-60"
+            >
+              {downloadingHtml ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <FileCode2 className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {downloadingHtml
+                  ? lang === 'bn'
+                    ? 'তৈরি হচ্ছে...'
+                    : 'Preparing...'
+                  : lang === 'bn'
+                  ? 'ডাউনলোড index.html'
+                  : 'Download index.html'}
+              </span>
+            </button>
+          )}
         </div>
       </aside>
 
@@ -386,22 +532,48 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
           <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             <button
               type="button"
-              aria-label="Open Menu"
+              aria-label={lang === 'bn' ? 'মেনু খুলুন' : 'Open Menu'}
               onClick={() => setDrawerOpen(true)}
               className="lg:hidden min-w-[40px] min-h-[40px] -ml-1 flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-emerald-950"
             >
               <Menu className="w-5 h-5" />
             </button>
+            <div className="relative lg:hidden shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('home')}
+                aria-label={siteSettings.appName || 'Amader Market'}
+                className="block rounded-lg focus:outline-none"
+              >
+                <img
+                  src={brandLogoSrc}
+                  alt={siteSettings.appName || 'Amader Market'}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                      e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                    }
+                  }}
+                  className="w-8 h-8 rounded-lg object-cover border border-amber-500/30"
+                />
+              </button>
+              {canDownloadSingleHtml && (
+                <button
+                  type="button"
+                  onClick={openLogoModal}
+                  aria-label={lang === 'bn' ? 'অ্যাপ লোগো আপলোড বা পরিবর্তন করুন' : 'Upload or Change App Logo'}
+                  title={lang === 'bn' ? 'লোগো আপলোড / পরিবর্তন (সুপার এডমিন)' : 'Upload / Change Logo (Main Super Admin)'}
+                  className="absolute -bottom-1.5 -right-1.5 w-5 h-5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center justify-center shadow-md ring-2 ring-white dark:ring-[#0b1b19]"
+                >
+                  <Camera className="w-2.5 h-2.5" />
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => onNavigate('home')}
-              className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
+              className="flex items-center text-left whitespace-nowrap shrink-0"
             >
-              <img
-                src="/pwa-192x192.png"
-                alt="Amader Market"
-                className="lg:hidden w-8 h-8 rounded-lg object-cover border border-amber-500/30"
-              />
               <span className="font-display font-bold text-base sm:text-lg tracking-tight text-emerald-950 dark:text-amber-300 whitespace-nowrap">
                 {siteSettings.appName || 'Amader Market'}
               </span>
@@ -432,7 +604,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
             <button
               type="button"
               onClick={onToggleLang}
-              aria-label="Switch Language"
+              aria-label={lang === 'bn' ? 'ভাষা পরিবর্তন' : 'Switch Language'}
               title={lang === 'bn' ? 'Switch to English' : 'বাংলায় পরিবর্তন করুন'}
               className="min-h-[38px] px-2.5 flex items-center justify-center gap-1 rounded-xl bg-slate-100 dark:bg-emerald-950/70 text-emerald-900 dark:text-amber-300 hover:bg-slate-200 dark:hover:bg-emerald-900 text-xs font-bold transition-colors whitespace-nowrap"
             >
@@ -442,7 +614,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
 
             <button
               type="button"
-              aria-label="Search"
+              aria-label={lang === 'bn' ? 'খুঁজুন' : 'Search'}
               onClick={() => setMobileSearchOpen((v) => !v)}
               className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-emerald-950"
             >
@@ -452,7 +624,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
             <button
               type="button"
               onClick={onOpenCart}
-              aria-label="Open Cart"
+              aria-label={lang === 'bn' ? 'কার্ট খুলুন' : 'Open Cart'}
               className="relative min-w-[40px] min-h-[40px] px-2.5 flex items-center justify-center gap-1.5 rounded-xl bg-slate-100 dark:bg-emerald-950/70 text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-emerald-900 transition-colors whitespace-nowrap"
             >
               <ShoppingBag className="w-4 h-4" />
@@ -518,19 +690,22 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
             </div>
             {lastSyncAt && (
               <span className="font-mono-num text-[11px] opacity-90 shrink-0">
-                {new Date(lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                {new Date(lastSyncAt).toLocaleTimeString(lang === 'bn' ? 'bn-BD' : 'en-US', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
               </span>
             )}
           </div>
         )}
 
-        {/* Notice Ticker from Website Settings */}
-        {siteSettings.noticeActive && siteSettings.noticeText && (
+        {/* Notice Ticker from Website Settings (auto BN <-> EN) */}
+        {siteSettings.noticeActive && displayNotice && (
           <div className="bg-emerald-900 dark:bg-[#0b2522] text-amber-200 text-xs py-1.5 overflow-hidden border-b border-emerald-800/40">
             <div className="animate-marquee">
-              <span className="mx-8">{siteSettings.noticeText}</span>
-              <span className="mx-8">{siteSettings.noticeText}</span>
-              <span className="mx-8">{siteSettings.noticeText}</span>
+              <span className="mx-8">{displayNotice}</span>
+              <span className="mx-8">{displayNotice}</span>
+              <span className="mx-8">{displayNotice}</span>
             </div>
           </div>
         )}
@@ -610,8 +785,14 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
                   />
                 ) : (
                   <img
-                    src="/pwa-192x192.png"
-                    alt="Amader Market"
+                    src={brandLogoSrc}
+                    alt={siteSettings.appName || 'Amader Market'}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                        e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                      }
+                    }}
                     className="w-11 h-11 rounded-xl object-cover border border-amber-500/30 shrink-0"
                   />
                 )}
@@ -630,7 +811,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
               </div>
               <button
                 type="button"
-                aria-label="Close Menu"
+                aria-label={lang === 'bn' ? 'মেনু বন্ধ করুন' : 'Close Menu'}
                 onClick={() => setDrawerOpen(false)}
                 className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-emerald-950"
               >
@@ -705,7 +886,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
                   shareMarketplaceUrl({
                     url: getCurrentAppBaseUrl(),
                     title: siteSettings.appName || 'Amader Market',
-                    text: siteSettings.footerSubtitle || siteSettings.appName || 'Amader Market',
+                    text: resolveFooterSubtitle(siteSettings, lang) || siteSettings.appName || 'Amader Market',
                   });
                   setDrawerOpen(false);
                 }}
@@ -729,7 +910,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
                     onClick={() => handleCategoryPick(cat)}
                     className="min-h-[40px] px-2.5 py-2 rounded-lg text-xs font-medium text-left bg-slate-100 dark:bg-[#071312] hover:bg-emerald-50 dark:hover:bg-emerald-950 truncate"
                   >
-                    {cat}
+                    {getCategoryLabel(cat, lang)}
                   </button>
                 ))}
               </div>
@@ -798,6 +979,160 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
                   <span>{tr(lang, 'install_app')}</span>
                 </button>
               )}
+
+              {canDownloadSingleHtml && (
+                <button
+                  type="button"
+                  disabled={downloadingHtml}
+                  onClick={handleDownloadSingleHtml}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-emerald-700/40 dark:border-amber-400/40 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-900 dark:text-amber-300 font-semibold text-xs flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  {downloadingHtml ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <FileCode2 className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {downloadingHtml
+                      ? lang === 'bn'
+                        ? 'ডাউনলোড হচ্ছে...'
+                        : 'Preparing...'
+                      : lang === 'bn'
+                      ? 'সব ফাইলসহ index.html ডাউনলোড'
+                      : 'Download Single index.html'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Super Admin Quick Logo Upload Modal */}
+      {canDownloadSingleHtml && logoModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#0b1b19] p-5 border border-slate-200 dark:border-emerald-900 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Camera className="w-4 h-4 text-amber-500" />
+                <h3 className="font-display text-base font-bold">
+                  {lang === 'bn' ? 'অ্যাপ লোগো পরিবর্তন (সুপার এডমিন)' : 'Change App Logo (Main Super Admin)'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLogoModalOpen(false)}
+                aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-emerald-950"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-4 p-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900">
+              <img
+                src={resolveBrandLogo(draftLogoUrl || siteSettings.logo)}
+                alt={siteSettings.appName || 'Amader Market'}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                    e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                  }
+                }}
+                className="w-16 h-16 rounded-2xl object-cover border border-amber-500/40 shrink-0 bg-white dark:bg-[#0b1b19]"
+              />
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  {lang === 'bn' ? 'সরাসরি নতুন লোগো আপলোড করুন' : 'Upload a New Brand Logo'}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {lang === 'bn'
+                    ? 'আপলোড করলেই লাইভ সাইট ও ডাউনলোডেড index.html সব জায়গায় দেখাবে।'
+                    : 'Updates both live site and standalone index.html immediately.'}
+                </p>
+              </div>
+            </div>
+
+            <label className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-800 hover:bg-emerald-900 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors">
+              {uploadingLogo ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Upload className="w-4 h-4" />
+              )}
+              <span>
+                {uploadingLogo
+                  ? lang === 'bn'
+                    ? 'আপলোড হচ্ছে...'
+                    : 'Uploading...'
+                  : lang === 'bn'
+                  ? 'গ্যালারি / ফাইল থেকে লোগো আপলোড করুন'
+                  : 'Upload Logo from Device'}
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                disabled={uploadingLogo || savingLogo}
+                onChange={handleLogoFileUpload}
+                className="hidden"
+              />
+            </label>
+
+            <div className="space-y-2">
+              <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {lang === 'bn' ? 'অথবা সরাসরি ছবির URL দিন' : 'Or Paste Direct Logo Image URL'}
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={draftLogoUrl}
+                  onChange={(e) => setDraftLogoUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={savingLogo || uploadingLogo}
+                  onClick={() => handleSaveLogoUrl(draftLogoUrl)}
+                  className="h-10 px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0 disabled:opacity-60"
+                >
+                  {savingLogo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                  <span>{lang === 'bn' ? 'সেভ' : 'Save'}</span>
+                </button>
+              </div>
+            </div>
+
+            {logoStatus && (
+              <div
+                className={`px-3 py-2 rounded-xl text-xs font-medium ${
+                  logoStatus.type === 'success'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                    : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                }`}
+              >
+                {logoStatus.text}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={savingLogo || uploadingLogo}
+                onClick={async () => {
+                  setDraftLogoUrl('');
+                  await handleSaveLogoUrl('');
+                }}
+                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-emerald-950/60 disabled:opacity-60"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'ডিফল্ট লোগো' : 'Reset Default'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogoModalOpen(false)}
+                className="min-h-[38px] px-4 rounded-xl bg-slate-100 dark:bg-emerald-950 text-xs font-semibold"
+              >
+                {lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
+              </button>
             </div>
           </div>
         </div>

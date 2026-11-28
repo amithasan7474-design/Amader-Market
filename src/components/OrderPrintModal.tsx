@@ -1,7 +1,19 @@
 import React from 'react';
 import { CheckCircle2, Copy, Package, Printer, X } from 'lucide-react';
 import type { HouseItem, LangCode, OrderItem, SiteSettings } from '../types/marketplace';
-import { formatBDT, formatDateShort, getSafeImage } from '../utils/i18n';
+import {
+  DEFAULT_BRAND_LOGO,
+  formatBDT,
+  formatDateShort,
+  getCategoryLabel,
+  getOrderStatusLabel,
+  getPaymentMethodLabel,
+  getPaymentProviderLabel,
+  getSafeImage,
+  getVariationDisplayLabel,
+  resolveBrandLogo,
+  resolveFooterSubtitle,
+} from '../utils/i18n';
 
 export interface ResolvedOrderLineItem {
   title: string;
@@ -13,7 +25,11 @@ export interface ResolvedOrderLineItem {
   category?: string;
 }
 
-export function resolveOrderItems(order: OrderItem, houses: HouseItem[]): ResolvedOrderLineItem[] {
+export function resolveOrderItems(
+  order: OrderItem,
+  houses: HouseItem[],
+  lang: LangCode = 'en'
+): ResolvedOrderLineItem[] {
   if (order.isCart && order.cartItems && order.cartItems.length > 0) {
     return order.cartItems.map((c) => {
       const h = houses.find((x) => x.id === c.id);
@@ -21,7 +37,7 @@ export function resolveOrderItems(order: OrderItem, houses: HouseItem[]): Resolv
       const qty = Number(c.quantity) || 1;
       const unit = Number(c.price) || 0;
       return {
-        title: c.title || h?.data?.title || 'Product',
+        title: c.title || h?.data?.title || (lang === 'bn' ? 'প্রোডাক্ট' : 'Product'),
         image: img,
         variantLabel: c.variation?.label || '',
         quantity: qty,
@@ -41,7 +57,13 @@ export function resolveOrderItems(order: OrderItem, houses: HouseItem[]): Resolv
   const title =
     order.productTitle ||
     product?.data?.title ||
-    (order.isCart ? `${order.cartItems?.length || 0} Cart Items` : 'Order Product');
+    (order.isCart
+      ? lang === 'bn'
+        ? `${order.cartItems?.length || 0}টি কার্ট পণ্য`
+        : `${order.cartItems?.length || 0} Cart Items`
+      : lang === 'bn'
+      ? 'অর্ডার প্রোডাক্ট'
+      : 'Order Product');
   const qty = Number(order.quantity) || 1;
   const unit = Number(order.selectedVariation?.price) || (Number(order.productTotal || order.totalPrice) / qty) || 0;
   return [
@@ -62,46 +84,78 @@ export function buildOrderFullCopyText(
   houses: HouseItem[],
   lang: LangCode = 'bn'
 ): string {
-  const items = resolveOrderItems(order, houses);
+  const items = resolveOrderItems(order, houses, lang);
   const lines: string[] = [];
-  lines.push(`🧾 ORDER #${order.orderId}`);
-  lines.push(`📅 ${formatDateShort(order.createdAt, lang)} | 📌 Status: ${order.status}`);
+  lines.push(lang === 'bn' ? `🧾 অর্ডার #${order.orderId}` : `🧾 ORDER #${order.orderId}`);
+  lines.push(
+    lang === 'bn'
+      ? `📅 ${formatDateShort(order.createdAt, lang)} | 📌 স্ট্যাটাস: ${getOrderStatusLabel(order.status, lang)}`
+      : `📅 ${formatDateShort(order.createdAt, lang)} | 📌 Status: ${getOrderStatusLabel(order.status, lang)}`
+  );
   lines.push('────────────────────────');
   items.forEach((it, idx) => {
-    const varPart = it.variantLabel ? ` [${it.variantLabel}]` : '';
+    const varLabel = getVariationDisplayLabel(it.variantLabel, lang);
+    const varPart = varLabel ? ` [${varLabel}]` : '';
     lines.push(
       `${items.length > 1 ? `${idx + 1}. ` : '📦 '}${it.title}${varPart} × ${it.quantity} — ৳${it.lineTotal}`
     );
     if (it.image) {
-      lines.push(`🖼️ Photo: ${it.image}`);
+      lines.push(lang === 'bn' ? `🖼️ ছবি: ${it.image}` : `🖼️ Photo: ${it.image}`);
     }
   });
   lines.push('────────────────────────');
-  lines.push(`👤 Name: ${order.name}`);
-  lines.push(`📞 Phone: ${order.phone}`);
+  lines.push(lang === 'bn' ? `👤 নাম: ${order.name}` : `👤 Name: ${order.name}`);
+  lines.push(lang === 'bn' ? `📞 ফোন: ${order.phone}` : `📞 Phone: ${order.phone}`);
   if (order.offerTargetNumber) {
-    lines.push(`📡 Offer Number: ${order.offerTargetNumber}`);
+    lines.push(
+      lang === 'bn'
+        ? `📡 অফার নাম্বার: ${order.offerTargetNumber}`
+        : `📡 Offer Number: ${order.offerTargetNumber}`
+    );
   }
   if (order.message) {
-    lines.push(`📍 Address: ${order.message}`);
+    lines.push(lang === 'bn' ? `📍 ঠিকানা: ${order.message}` : `📍 Address: ${order.message}`);
   }
   if (order.reference) {
-    lines.push(`🔖 Reference: ${order.reference}`);
+    lines.push(lang === 'bn' ? `🔖 রেফারেন্স: ${order.reference}` : `🔖 Reference: ${order.reference}`);
   }
+  const payMethod = getPaymentMethodLabel(order.paymentMethod, lang);
+  const payProv = order.paymentProvider ? ` (${getPaymentProviderLabel(order.paymentProvider, lang)})` : '';
   lines.push(
-    `💳 Payment: ${order.paymentMethod}${order.paymentProvider ? ` (${order.paymentProvider})` : ''}${
-      order.senderNumber ? ` | Sender: ${order.senderNumber}` : ''
-    }${order.trxId ? ` | TrxID: ${order.trxId}` : ''}`
+    lang === 'bn'
+      ? `💳 পেমেন্ট: ${payMethod}${payProv}${order.senderNumber ? ` | সেন্ডার: ${order.senderNumber}` : ''}${
+          order.trxId ? ` | TrxID: ${order.trxId}` : ''
+        }`
+      : `💳 Payment: ${payMethod}${payProv}${order.senderNumber ? ` | Sender: ${order.senderNumber}` : ''}${
+          order.trxId ? ` | TrxID: ${order.trxId}` : ''
+        }`
   );
   if (order.deliveryFee && order.deliveryFee > 0) {
-    lines.push(`🚚 Delivery Fee: ৳${order.deliveryFee}`);
+    lines.push(lang === 'bn' ? `🚚 ডেলিভারি ফি: ৳${order.deliveryFee}` : `🚚 Delivery Fee: ৳${order.deliveryFee}`);
   }
   if (order.promoDiscount && order.promoDiscount > 0) {
     lines.push(
-      `🏷️ Discount${order.appliedPromoCode ? ` (${order.appliedPromoCode})` : ''}: -৳${order.promoDiscount}`
+      lang === 'bn'
+        ? `🏷️ ছাড়${order.appliedPromoCode ? ` (${order.appliedPromoCode})` : ''}: -৳${order.promoDiscount}`
+        : `🏷️ Discount${order.appliedPromoCode ? ` (${order.appliedPromoCode})` : ''}: -৳${order.promoDiscount}`
     );
   }
-  lines.push(`💰 Grand Total: ৳${order.totalPrice}`);
+  lines.push(lang === 'bn' ? `💰 সর্বমোট: ৳${order.totalPrice}` : `💰 Grand Total: ৳${order.totalPrice}`);
+  if (order.paymentVerified && order.assignedCardCodes && order.assignedCardCodes.length > 0) {
+    lines.push('────────────────────────');
+    lines.push(lang === 'bn' ? '📶 Wi-Fi Bazar Card কোড:' : '📶 Wi-Fi Bazar Card Code(s):');
+    order.assignedCardCodes.forEach((code, idx) => {
+      lines.push(order.assignedCardCodes!.length > 1 ? `   ${idx + 1}. ${code}` : `   ${code}`);
+    });
+    if (order.cardValidity) {
+      lines.push(lang === 'bn' ? `⏳ মেয়াদ: ${order.cardValidity}` : `⏳ Validity: ${order.cardValidity}`);
+    }
+    if (order.wifiCardDataDetails) {
+      lines.push(
+        lang === 'bn' ? `📊 প্যাকেজ: ${order.wifiCardDataDetails}` : `📊 Package: ${order.wifiCardDataDetails}`
+      );
+    }
+  }
   return lines.join('\n');
 }
 
@@ -124,7 +178,7 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
 }) => {
   if (!order) return null;
 
-  const items = resolveOrderItems(order, houses);
+  const items = resolveOrderItems(order, houses, lang);
   const fullText = buildOrderFullCopyText(order, houses, lang);
   const subtotal = Number(order.productTotal) || items.reduce((s, i) => s + i.lineTotal, 0);
   const deliveryFee =
@@ -176,7 +230,7 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close"
+              aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
               className="w-9 h-9 rounded-xl border border-slate-200 dark:border-emerald-900 flex items-center justify-center"
             >
               <X className="w-4 h-4" />
@@ -190,8 +244,14 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-dashed border-slate-300 dark:border-emerald-800 pb-4">
             <div className="flex items-center gap-3">
               <img
-                src="/pwa-192x192.png"
+                src={resolveBrandLogo(siteSettings.logo)}
                 alt={siteSettings.appName || 'Amader Market'}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                    e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                  }
+                }}
                 className="w-11 h-11 rounded-xl object-cover border border-slate-200 dark:border-emerald-900 shrink-0"
               />
               <div>
@@ -199,7 +259,7 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
                   {siteSettings.appName || 'Amader Market'}
                 </h2>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {siteSettings.footerSubtitle || 'At Technology Ltd'}
+                  {resolveFooterSubtitle(siteSettings, lang) || 'At Technology Ltd'}
                   {siteSettings.contactPhone ? ` · ${siteSettings.contactPhone}` : ''}
                 </p>
               </div>
@@ -207,15 +267,15 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
 
             <div className="text-right">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-800 dark:text-amber-300">
-                <span>{order.status}</span>
+                <span>{getOrderStatusLabel(order.status, lang)}</span>
               </div>
               <div className="mt-1.5 flex items-center justify-end gap-1.5 text-xs font-mono-num font-bold">
                 <span>#{order.orderId}</span>
                 <button
                   type="button"
-                  onClick={() => copyField(order.orderId, 'Order ID')}
+                  onClick={() => copyField(order.orderId, lang === 'bn' ? 'অর্ডার আইডি' : 'Order ID')}
                   className="no-print p-1 rounded hover:bg-slate-100 dark:hover:bg-emerald-950 text-slate-500"
-                  title="Copy Order ID"
+                  title={lang === 'bn' ? 'অর্ডার আইডি কপি করুন' : 'Copy Order ID'}
                 >
                   <Copy className="w-3 h-3" />
                 </button>
@@ -297,8 +357,9 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
                 {lang === 'bn' ? 'পেমেন্ট ও ডেলিভারি' : 'Payment & Delivery'}
               </div>
               <div>
-                <strong>{lang === 'bn' ? 'মেথড:' : 'Method:'}</strong> {order.paymentMethod}
-                {order.paymentProvider ? ` (${order.paymentProvider})` : ''}
+                <strong>{lang === 'bn' ? 'মেথড:' : 'Method:'}</strong>{' '}
+                {getPaymentMethodLabel(order.paymentMethod, lang)}
+                {order.paymentProvider ? ` (${getPaymentProviderLabel(order.paymentProvider, lang)})` : ''}
               </div>
               {order.senderNumber && (
                 <div className="flex items-center justify-between gap-2 font-mono-num">
@@ -307,7 +368,9 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => copyField(order.senderNumber!, 'Sender Number')}
+                    onClick={() =>
+                      copyField(order.senderNumber!, lang === 'bn' ? 'সেন্ডার নাম্বার' : 'Sender Number')
+                    }
                     className="no-print p-1 rounded hover:bg-slate-200 dark:hover:bg-emerald-900 text-slate-500 shrink-0"
                   >
                     <Copy className="w-3 h-3" />
@@ -374,11 +437,12 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                       {item.variantLabel && (
                         <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-amber-300 font-bold">
-                          {lang === 'bn' ? 'সাইজ/প্যাক:' : 'Size/Pack:'} {item.variantLabel}
+                          {lang === 'bn' ? 'সাইজ/প্যাক:' : 'Size/Pack:'}{' '}
+                          {getVariationDisplayLabel(item.variantLabel, lang)}
                         </span>
                       )}
                       {item.category && (
-                        <span className="text-slate-500">{item.category}</span>
+                        <span className="text-slate-500">{getCategoryLabel(item.category, lang)}</span>
                       )}
                     </div>
                     <div className="mt-1 text-xs text-slate-500 font-mono-num">
@@ -421,6 +485,67 @@ export const OrderPrintModal: React.FC<OrderPrintModalProps> = ({
               </span>
             </div>
           </div>
+
+          {order.paymentVerified && order.assignedCardCodes && order.assignedCardCodes.length > 0 && (
+            <div className="p-4 rounded-xl bg-cyan-50/80 dark:bg-cyan-950/35 border border-cyan-300 dark:border-cyan-800 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-cyan-900 dark:text-cyan-200">
+                  📶 {lang === 'bn' ? 'আপনার Wi-Fi Bazar Card কোড' : 'Your Wi-Fi Bazar Card Code(s)'}
+                </div>
+                {order.assignedCardCodes.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyField(
+                        order.assignedCardCodes!.join('\n'),
+                        lang === 'bn' ? 'সব কার্ড কোড' : 'All card codes'
+                      )
+                    }
+                    className="no-print px-2.5 py-1 rounded-lg bg-cyan-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>{lang === 'bn' ? 'সব কপি' : 'Copy All'}</span>
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                {order.assignedCardCodes.map((code, idx) => (
+                  <div
+                    key={`${code}-${idx}`}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-[#071312] border border-cyan-200 dark:border-cyan-800/80"
+                  >
+                    <span className="font-mono-num font-bold text-sm tracking-wider text-slate-900 dark:text-amber-300 break-all">
+                      {code}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyField(code, lang === 'bn' ? 'কার্ড কোড' : 'Card Code')
+                      }
+                      className="no-print px-2.5 py-1 rounded-md bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>{lang === 'bn' ? 'কপি' : 'Copy'}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {(order.cardValidity || order.wifiCardDataDetails) && (
+                <div className="flex flex-wrap gap-2 text-[11px] text-cyan-900/80 dark:text-cyan-200/80">
+                  {order.cardValidity && (
+                    <span>
+                      {lang === 'bn' ? 'মেয়াদ:' : 'Validity:'} <strong>{order.cardValidity}</strong>
+                    </span>
+                  )}
+                  {order.wifiCardDataDetails && (
+                    <span>
+                      {lang === 'bn' ? 'প্যাকেজ:' : 'Package:'} <strong>{order.wifiCardDataDetails}</strong>
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {order.status === 'Delivered' && (
             <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-2">

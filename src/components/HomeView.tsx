@@ -1,11 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ChevronRight, Flame, RefreshCw, Smartphone, Sparkles, Zap } from 'lucide-react';
+import { ArrowRight, ChevronRight, Clock, Flame, RefreshCw, Smartphone, Sparkles, Wifi, Zap } from 'lucide-react';
 import type { HouseItem, LangCode, SiteSettings, UserProfile } from '../types/marketplace';
 import {
+  DEFAULT_BRAND_LOGO,
   DEFAULT_TELECOM_CATEGORIES,
+  getCampaign11RemainingMs,
+  getCategoryLabel,
   getTelecomCategoryLabel,
   isCampaign11Active,
   isFlashActive,
+  isWifiCardProduct,
+  resolveBrandLogo,
+  resolveCampaign11Title,
+  resolveFooterSubtitle,
+  resolveTopSloganText,
   shuffleWithSeed,
   tr,
 } from '../utils/i18n';
@@ -38,9 +46,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectCategory,
   onOpenShop,
 }) => {
-  const [bannerIndex, setBannerIndex] = useState(0);
   const [telecomOp, setTelecomOp] = useState('ALL');
   const [shuffleTick, setShuffleTick] = useState(0);
+  const [showAll11, setShowAll11] = useState(false);
+  const [countdownNow, setCountdownNow] = useState(() => Date.now());
 
   const rotateSeconds = Math.max(5, Number(siteSettings.autoShuffleSeconds) || 15);
   const autoRotateEnabled = siteSettings.autoShuffleActive !== false;
@@ -62,28 +71,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
     [houses]
   );
 
-  const activeAds = useMemo(
-    () => (siteSettings.ads || []).filter((a) => a.active !== false && a.image),
-    [siteSettings.ads]
-  );
-
-  useEffect(() => {
-    if (!siteSettings.autoScrollBanner || activeAds.length <= 1) return;
-    const t = setInterval(() => {
-      setBannerIndex((i) => (i + 1) % activeAds.length);
-    }, 5000);
-    return () => clearInterval(t);
-  }, [siteSettings.autoScrollBanner, activeAds.length]);
-
   const rotateList = (items: HouseItem[], salt = 1) => {
     if (!autoRotateEnabled || items.length <= 1 || shuffleTick === 0) return items;
     return shuffleWithSeed(items, shuffleTick * 31 + salt);
   };
 
   const campaign11List = useMemo(
-    () => rotateList(approvedHouses.filter((h) => isCampaign11Active(h, siteSettings, now)), 2).slice(0, 12),
+    () => rotateList(approvedHouses.filter((h) => isCampaign11Active(h, siteSettings, now)), 2),
     [approvedHouses, siteSettings, now, shuffleTick, autoRotateEnabled]
   );
+
+  useEffect(() => {
+    if (campaign11List.length === 0) return;
+    const t = setInterval(() => setCountdownNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [campaign11List.length]);
+
+  const remaining11Ms = getCampaign11RemainingMs(siteSettings, countdownNow);
+  const remTotalSec = Math.max(0, Math.floor(remaining11Ms / 1000));
+  const remHours = Math.floor(remTotalSec / 3600);
+  const remMins = Math.floor((remTotalSec % 3600) / 60);
+  const remSecs = remTotalSec % 60;
+  const pad2 = (n: number) => String(n).padStart(2, '0');
 
   const flashList = useMemo(
     () =>
@@ -97,6 +106,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
     () => rotateList(approvedHouses.filter((h) => h.data.featured), 5).slice(0, 8),
     [approvedHouses, shuffleTick, autoRotateEnabled]
   );
+
+  const wifiCardList = useMemo(() => {
+    if (siteSettings.enableWifiCardSection === false) return [];
+    const base = approvedHouses.filter(
+      (h) => isWifiCardProduct(h) && h.data.wifiCardStatus !== 'inactive'
+    );
+    return rotateList(base, 6);
+  }, [approvedHouses, siteSettings.enableWifiCardSection, shuffleTick, autoRotateEnabled]);
 
   const telecomList = useMemo(() => {
     if (siteSettings.enableTelecomSection === false) return [];
@@ -153,96 +170,126 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }, [approvedHouses, searchQuery, shuffleTick, autoRotateEnabled]);
 
   const categories = siteSettings.categories || [];
-  const currentAd = activeAds[bannerIndex % Math.max(1, activeAds.length)];
-  const showHeroCard = siteSettings.showHeroCard !== false;
 
   return (
     <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-8">
-      {/* Hero Showcase / Ad Banner */}
-      {!searchQuery && (showHeroCard || currentAd) && (
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          {showHeroCard && (
-            <div className="lg:col-span-7 rounded-2xl bg-[#043934] text-white p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden">
-              <div className="flex items-center gap-3">
-                <img
-                  src="/pwa-192x192.png"
-                  alt="Amader Market"
-                  className="w-12 h-12 rounded-xl object-cover border border-amber-400/40 shrink-0"
-                />
-                <div className="text-xs text-amber-200/90 font-medium">
-                  {siteSettings.topSloganActive && siteSettings.topSloganText
-                    ? siteSettings.topSloganText
-                    : siteSettings.appName || 'Amader Market'}
+      {/* TOP: Website Logo & Ad Banner Showcase (Directly below top header logo, above 11.11 Sale) */}
+      {!searchQuery && (
+        <HomeBottomBanner
+          approvedCount={approvedHouses.length}
+          siteSettings={siteSettings}
+          lang={lang}
+          onOpenShop={onOpenShop}
+          compactContainer
+        />
+      )}
+
+      {/* 11.11 MEGA SALE SHOWCASE */}
+      {!searchQuery && campaign11List.length > 0 && (
+        <section
+          aria-label={resolveCampaign11Title(siteSettings, lang)}
+          className="amader-c11-section rounded-2xl p-4 sm:p-6 shadow-lg relative overflow-hidden transition-colors duration-200"
+        >
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
+            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+              <div className="amader-c11-badge px-3.5 py-2 rounded-xl font-display font-black text-xl sm:text-2xl tracking-tight leading-none shadow-md shrink-0 text-center">
+                <div>{lang === 'bn' ? '১১.১১' : '11.11'}</div>
+                <div className="text-[9px] font-extrabold tracking-widest uppercase mt-0.5">
+                  {lang === 'bn' ? 'মেগা সেল' : 'MEGA SALE'}
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className="amader-c11-kicker flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider">
+                  <Flame className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {lang === 'bn'
+                      ? `স্পেশাল ডিসকাউন্ট অফার · ${campaign11List.length}টি ডিল`
+                      : `Special Discount Deals · ${campaign11List.length} Offers`}
+                  </span>
+                </div>
+                <h2 className="amader-c11-title font-display text-xl sm:text-2xl font-extrabold tracking-tight truncate mt-0.5">
+                  {resolveCampaign11Title(siteSettings, lang)}
+                </h2>
+                <p className="amader-c11-subtitle text-xs sm:text-sm mt-0.5">
+                  {lang === 'bn'
+                    ? 'সীমিত সময়ের মেগা ছাড়ে পছন্দের প্রোডাক্ট এখনই অর্ডার করুন।'
+                    : 'Grab limited-time mega markdowns before the countdown ends.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <div className="amader-c11-timer flex items-center gap-1.5 rounded-xl px-3 py-2 font-mono-num">
+                <Clock className="amader-c11-timer-num w-4 h-4 shrink-0 mr-0.5" />
+                <div className="text-center min-w-[30px]">
+                  <div className="amader-c11-timer-num text-sm sm:text-base font-extrabold leading-none">
+                    {pad2(remHours)}
+                  </div>
+                  <div className="amader-c11-timer-unit text-[9px] uppercase mt-0.5">
+                    {lang === 'bn' ? 'ঘণ্টা' : 'Hrs'}
+                  </div>
+                </div>
+                <span className="amader-c11-timer-unit font-bold text-sm">:</span>
+                <div className="text-center min-w-[26px]">
+                  <div className="amader-c11-timer-num text-sm sm:text-base font-extrabold leading-none">
+                    {pad2(remMins)}
+                  </div>
+                  <div className="amader-c11-timer-unit text-[9px] uppercase mt-0.5">
+                    {lang === 'bn' ? 'মিঃ' : 'Min'}
+                  </div>
+                </div>
+                <span className="amader-c11-timer-unit font-bold text-sm">:</span>
+                <div className="text-center min-w-[26px]">
+                  <div className="amader-c11-timer-num text-sm sm:text-base font-extrabold leading-none">
+                    {pad2(remSecs)}
+                  </div>
+                  <div className="amader-c11-timer-unit text-[9px] uppercase mt-0.5">
+                    {lang === 'bn' ? 'সেঃ' : 'Sec'}
+                  </div>
                 </div>
               </div>
 
-              <div className="mt-5 max-w-xl">
-                <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-balance leading-tight">
-                  {lang === 'bn'
-                    ? 'আমাদের মার্কেট — দ্রুত, সহজ ও অফলাইন রেডি অ্যাপ'
-                    : 'Amader Market — Fast, Offline-Ready Storefront'}
-                </h1>
-                <p className="mt-2.5 text-sm sm:text-base text-teal-100/85 leading-relaxed">
-                  {lang === 'bn'
-                    ? `${approvedHouses.length}টি সক্রিয় প্রোডাক্ট ও স্টোর এখন আপনার হাতের মুঠোয়। একবার লোড হলেই কোনো অপেক্ষা ছাড়াই ব্রাউজ ও কন্ট্রোল করুন।`
-                    : `${approvedHouses.length} live products and stores cached locally for instant browsing and full marketplace control.`}
-                </p>
-              </div>
-
-              <div className="mt-6 flex flex-wrap items-center gap-3">
+              {campaign11List.length > 4 && (
                 <button
                   type="button"
-                  onClick={onOpenShop}
-                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-sm inline-flex items-center gap-2 transition-colors"
+                  onClick={() => setShowAll11((v) => !v)}
+                  className="amader-c11-badge min-h-[42px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-opacity hover:opacity-90 whitespace-nowrap"
                 >
-                  <span>{lang === 'bn' ? 'সকল প্রোডাক্ট দেখুন' : 'Explore Marketplace'}</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <span>
+                    {showAll11
+                      ? lang === 'bn'
+                        ? 'সংক্ষেপে দেখুন'
+                        : 'Show Less'
+                      : lang === 'bn'
+                      ? `সব ${campaign11List.length}টি দেখুন`
+                      : `View All (${campaign11List.length})`}
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </button>
-              </div>
+              )}
             </div>
-          )}
+          </div>
 
           <div
-            className={`${
-              showHeroCard ? 'lg:col-span-5' : 'lg:col-span-12'
-            } rounded-2xl overflow-hidden bg-slate-200 dark:bg-[#0b1b19] border border-slate-200 dark:border-emerald-950 min-h-[200px] relative flex items-center justify-center`}
+            className={`grid gap-3 sm:gap-4 text-slate-900 dark:text-slate-100 ${
+              campaign11List.length === 1
+                ? 'grid-cols-1 max-w-xs'
+                : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'
+            }`}
           >
-            {currentAd ? (
-              <>
-                <img
-                  src={currentAd.image}
-                  alt="Featured Banner"
-                  referrerPolicy="no-referrer"
-                  className={`w-full h-full object-cover ${showHeroCard ? 'max-h-[290px]' : 'max-h-[360px]'}`}
-                />
-                {activeAds.length > 1 && (
-                  <div className="absolute bottom-3 right-3 flex items-center gap-1.5 bg-black/55 backdrop-blur-sm px-2.5 py-1.5 rounded-lg">
-                    {activeAds.map((_, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        aria-label={`Banner ${idx + 1}`}
-                        onClick={() => setBannerIndex(idx)}
-                        className={`w-2.5 h-2.5 rounded-full transition-colors ${
-                          idx === bannerIndex % activeAds.length ? 'bg-amber-400' : 'bg-white/50'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="p-6 text-center flex flex-col items-center justify-center">
-                <img
-                  src="/pwa-512x512.png"
-                  alt="Amader Market Emblem"
-                  className="w-36 h-36 rounded-2xl object-cover shadow-md mb-3"
-                />
-                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                  {siteSettings.footerSubtitle || 'বাংলাদেশের বিশ্বস্ত অনলাইন মার্কেটপ্লেস'}
-                </p>
-              </div>
-            )}
+            {(showAll11 ? campaign11List : campaign11List.slice(0, 8)).map((h) => (
+              <ProductCard
+                key={h.id}
+                house={h}
+                siteSettings={siteSettings}
+                users={users}
+                lang={lang}
+                isWishlisted={wishlist.includes(h.id)}
+                onSelect={onSelectProduct}
+                onAddToCart={onAddToCart}
+                onToggleWishlist={onToggleWishlist}
+              />
+            ))}
           </div>
         </section>
       )}
@@ -271,40 +318,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 onClick={() => onSelectCategory(cat)}
                 className="min-h-[40px] px-4 py-2 rounded-xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 hover:border-emerald-700 dark:hover:border-amber-400 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors"
               >
-                {cat}
+                {getCategoryLabel(cat, lang)}
               </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* 11.11 Campaign Section */}
-      {!searchQuery && campaign11List.length > 0 && (
-        <section className="rounded-2xl bg-gradient-to-r from-rose-700 via-orange-600 to-amber-600 p-4 sm:p-6 text-white">
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <div className="flex items-center gap-2">
-              <Flame className="w-5 h-5 text-amber-200" />
-              <h2 className="font-display text-lg sm:text-xl font-bold">
-                {siteSettings.campaign11Title || '১১.১১ মেগা ক্যাম্পেইন (11.11 Sale)'}
-              </h2>
-            </div>
-            <span className="text-xs font-mono-num opacity-90">
-              {campaign11List.length} {lang === 'bn' ? 'টি অফার' : 'deals'}
-            </span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 text-slate-900">
-            {campaign11List.slice(0, 4).map((h) => (
-              <ProductCard
-                key={h.id}
-                house={h}
-                siteSettings={siteSettings}
-                users={users}
-                lang={lang}
-                isWishlisted={wishlist.includes(h.id)}
-                onSelect={onSelectProduct}
-                onAddToCart={onAddToCart}
-                onToggleWishlist={onToggleWishlist}
-              />
             ))}
           </div>
         </section>
@@ -348,6 +363,52 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
             {featuredList.map((h) => (
+              <ProductCard
+                key={h.id}
+                house={h}
+                siteSettings={siteSettings}
+                users={users}
+                lang={lang}
+                isWishlisted={wishlist.includes(h.id)}
+                onSelect={onSelectProduct}
+                onAddToCart={onAddToCart}
+                onToggleWishlist={onToggleWishlist}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Wi-Fi Bazar Card Zone */}
+      {!searchQuery && wifiCardList.length > 0 && (
+        <section className="rounded-2xl bg-gradient-to-br from-cyan-50/90 via-white to-emerald-50/70 dark:from-[#081d22] dark:via-[#0b1f1d] dark:to-[#071615] border border-cyan-200/80 dark:border-cyan-900/60 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-cyan-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                <Wifi className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white leading-tight">
+                  {tr(lang, 'wifi_bazar_zone')}
+                </h2>
+                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+                  {lang === 'bn'
+                    ? 'পেমেন্ট যাচাইয়ের পর অটোমেটিক Wi-Fi কার্ড কোড পান'
+                    : 'Instant automated Wi-Fi voucher delivery upon payment approval'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectCategory('Wi-Fi Bazar Card')}
+              className="text-xs font-semibold text-cyan-800 dark:text-cyan-300 inline-flex items-center gap-1 hover:underline"
+            >
+              <span>{lang === 'bn' ? 'সব কার্ড দেখুন' : 'View All Cards'}</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
+            {wifiCardList.slice(0, 8).map((h) => (
               <ProductCard
                 key={h.id}
                 house={h}
@@ -466,6 +527,147 @@ export const HomeView: React.FC<HomeViewProps> = ({
             ))}
           </div>
         )}
+      </section>
+    </div>
+  );
+};
+
+interface HomeBottomBannerProps {
+  approvedCount: number;
+  siteSettings: SiteSettings;
+  lang: LangCode;
+  onOpenShop: () => void;
+  compactContainer?: boolean;
+}
+
+export const HomeBottomBanner: React.FC<HomeBottomBannerProps> = ({
+  approvedCount,
+  siteSettings,
+  lang,
+  onOpenShop,
+  compactContainer = false,
+}) => {
+  const [bannerIndex, setBannerIndex] = useState(0);
+  const activeAds = useMemo(
+    () => (siteSettings.ads || []).filter((a) => a.active !== false && a.image),
+    [siteSettings.ads]
+  );
+
+  useEffect(() => {
+    if (!siteSettings.autoScrollBanner || activeAds.length <= 1) return;
+    const t = setInterval(() => {
+      setBannerIndex((i) => (i + 1) % activeAds.length);
+    }, 5000);
+    return () => clearInterval(t);
+  }, [siteSettings.autoScrollBanner, activeAds.length]);
+
+  const currentAd = activeAds[bannerIndex % Math.max(1, activeAds.length)];
+  const showHeroCard = siteSettings.showHeroCard !== false;
+
+  if (!showHeroCard && !currentAd) return null;
+
+  return (
+    <div className={compactContainer ? 'w-full' : 'max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-4 pb-6'}>
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {showHeroCard && (
+          <div className="lg:col-span-7 rounded-2xl bg-[#043934] text-white p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden">
+            <div className="flex items-center gap-3">
+              <img
+                src={resolveBrandLogo(siteSettings.logo)}
+                alt={siteSettings.appName || 'Amader Market'}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                    e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                  }
+                }}
+                className="w-12 h-12 rounded-xl object-cover border border-amber-400/40 shrink-0"
+              />
+              <div className="text-xs text-amber-200/90 font-medium">
+                {siteSettings.topSloganActive && siteSettings.topSloganText
+                  ? resolveTopSloganText(siteSettings, lang)
+                  : siteSettings.appName || 'Amader Market'}
+              </div>
+            </div>
+
+            <div className="mt-5 max-w-xl">
+              <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-balance leading-tight">
+                {lang === 'bn'
+                  ? 'আমাদের মার্কেট — দ্রুত, সহজ ও অফলাইন রেডি অ্যাপ'
+                  : 'Amader Market — Fast, Offline-Ready Storefront'}
+              </h1>
+              <p className="mt-2.5 text-sm sm:text-base text-teal-100/85 leading-relaxed">
+                {lang === 'bn'
+                  ? `${approvedCount}টি সক্রিয় প্রোডাক্ট ও স্টোর এখন আপনার হাতের মুঠোয়। একবার লোড হলেই কোনো অপেক্ষা ছাড়াই ব্রাউজ ও কন্ট্রোল করুন।`
+                  : `${approvedCount} live products and stores cached locally for instant browsing and full marketplace control.`}
+              </p>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={onOpenShop}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-sm inline-flex items-center gap-2 transition-colors"
+              >
+                <span>{lang === 'bn' ? 'সকল প্রোডাক্ট দেখুন' : 'Explore Marketplace'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div
+          className={`${
+            showHeroCard ? 'lg:col-span-5' : 'lg:col-span-12'
+          } rounded-2xl overflow-hidden bg-slate-200 dark:bg-[#0b1b19] border border-slate-200 dark:border-emerald-950 min-h-[200px] relative flex items-center justify-center`}
+        >
+          {currentAd ? (
+            <>
+              <img
+                src={currentAd.image}
+                alt={lang === 'bn' ? 'ফিচার্ড ব্যানার' : 'Featured Banner'}
+                referrerPolicy="no-referrer"
+                className={`w-full h-full object-cover ${showHeroCard ? 'max-h-[290px]' : 'max-h-[360px]'}`}
+              />
+              {activeAds.length > 1 && (
+                <div className="absolute bottom-3 right-3 flex items-center gap-1.5 bg-black/55 backdrop-blur-sm px-2.5 py-1.5 rounded-lg">
+                  {activeAds.map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      aria-label={lang === 'bn' ? `ব্যানার ${idx + 1}` : `Banner ${idx + 1}`}
+                      onClick={() => setBannerIndex(idx)}
+                      className={`w-2.5 h-2.5 rounded-full transition-colors ${
+                        idx === bannerIndex % activeAds.length ? 'bg-amber-400' : 'bg-white/50'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="p-6 text-center flex flex-col items-center justify-center">
+              <img
+                src={resolveBrandLogo(siteSettings.logo)}
+                alt={siteSettings.appName || 'Amader Market Emblem'}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                    e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                  }
+                }}
+                className="w-36 h-36 rounded-2xl object-cover shadow-md mb-3"
+              />
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {siteSettings.footerSubtitle
+                  ? resolveFooterSubtitle(siteSettings, lang)
+                  : lang === 'bn'
+                  ? 'বাংলাদেশের বিশ্বস্ত অনলাইন মার্কেটপ্লেস'
+                  : 'Trusted Online Marketplace of Bangladesh'}
+              </p>
+            </div>
+          )}
+        </div>
       </section>
     </div>
   );

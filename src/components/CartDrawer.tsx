@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Minus, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
 import type { CartItem, Coupon, LangCode, SiteSettings } from '../types/marketplace';
-import { formatBDT, tr } from '../utils/i18n';
+import { formatBDT, getVariationDisplayLabel, tr } from '../utils/i18n';
 
 interface CartDrawerProps {
   open: boolean;
@@ -49,7 +49,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           </div>
           <button
             type="button"
-            aria-label="Close Cart"
+            aria-label={lang === 'bn' ? 'কার্ট বন্ধ করুন' : 'Close Cart'}
             onClick={onClose}
             className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-emerald-950"
           >
@@ -88,7 +88,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <div className="text-sm font-semibold line-clamp-1">{item.title}</div>
                   {item.variation && (
                     <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {item.variation.label}
+                      {getVariationDisplayLabel(item.variation.label, lang)}
                     </div>
                   )}
                   <div className="mt-1 font-display font-bold text-sm text-emerald-800 dark:text-amber-400 tabular-nums">
@@ -119,7 +119,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => onRemoveItem(idx)}
-                      aria-label="Remove item"
+                      aria-label={lang === 'bn' ? 'পণ্য সরান' : 'Remove item'}
                       className="w-8 h-8 flex items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                     >
                       <Trash2 className="w-4 h-4" />

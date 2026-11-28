@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Copy, ShieldCheck, Tag, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Copy, ShieldCheck, Tag, Wifi, X } from 'lucide-react';
 import type {
   CartItem,
   HouseItem,
@@ -10,11 +10,15 @@ import type {
 } from '../types/marketplace';
 import {
   formatBDT,
-  getEffectivePrice,
+  getPaymentAccountTypeLabel,
+  getPaymentProviderLabel,
   getSafeImage,
   getTelecomCategoryLabel,
+  getVariationDisplayLabel,
+  getVariationEffectivePrice,
   isTelecomDriveProduct,
   isVipSimProduct,
+  isWifiCardProduct,
   tr,
 } from '../utils/i18n';
 
@@ -26,6 +30,7 @@ interface CheckoutModalProps {
   selectedVariation: ProductVariation | null;
   initialQty: number;
   cart: CartItem[];
+  houses?: HouseItem[];
   cartDiscount: number;
   siteSettings: SiteSettings;
   userProfile: UserProfile | null;
@@ -62,6 +67,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   selectedVariation,
   initialQty,
   cart,
+  houses = [],
   cartDiscount,
   siteSettings,
   userProfile,
@@ -76,7 +82,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [qty, setQty] = useState(initialQty || 1);
   const [deliveryArea, setDeliveryArea] = useState<'dhaka' | 'outside'>('dhaka');
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'Advance'>('COD');
-  const [paymentProvider, setPaymentProvider] = useState<'bKash' | 'Nagad'>('bKash');
+  const [paymentProvider, setPaymentProvider] = useState<'bKash' | 'Nagad' | 'Rocket'>('bKash');
   const [senderNumber, setSenderNumber] = useState('');
   const [trxId, setTrxId] = useState('');
   const [offerTargetNumber, setOfferTargetNumber] = useState('');
@@ -89,25 +95,50 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const isWifiCard = !isCartCheckout && isWifiCardProduct(selectedHouse);
   const isVipSim = !isCartCheckout && isVipSimProduct(selectedHouse);
-  const isTelecomOffer = !isCartCheckout && !isVipSim && isTelecomDriveProduct(selectedHouse);
+  const isTelecomOffer = !isCartCheckout && !isVipSim && !isWifiCard && isTelecomDriveProduct(selectedHouse);
+
+  const cartHasWifiCard =
+    isCartCheckout &&
+    cart.some((ci) => isWifiCardProduct(houses.find((h) => h.id === ci.id)));
+  const cartRequiresAddress =
+    isCartCheckout &&
+    (houses.length === 0 ||
+      cart.some((ci) => {
+        const h = houses.find((x) => x.id === ci.id);
+        if (!h) return true;
+        if (isVipSimProduct(h)) return true;
+        if (isWifiCardProduct(h)) return false;
+        if (h.data.productType === 'digital') return false;
+        if (isTelecomDriveProduct(h)) return false;
+        return true;
+      }));
+
   const needsCourierArea =
     !isCartCheckout &&
     Boolean(selectedHouse) &&
-    (isVipSim || (selectedHouse?.data.productType !== 'digital' && !isTelecomOffer));
-  const needsDeliveryAddress = isCartCheckout || needsCourierArea;
+    (isVipSim || (selectedHouse?.data.productType !== 'digital' && !isTelecomOffer && !isWifiCard));
+  const needsDeliveryAddress = isCartCheckout ? cartRequiresAddress : needsCourierArea;
+
+  const wifiAvailableStock = isWifiCard
+    ? Math.max(0, Number(selectedHouse?.data.wifiCardMeta?.availableCount ?? selectedHouse?.data.stock) || 0)
+    : 0;
+  const isWifiInactive = isWifiCard && selectedHouse?.data.wifiCardStatus === 'inactive';
 
   const canCOD = isCartCheckout
-    ? siteSettings.enableCOD !== false
+    ? !cartHasWifiCard && siteSettings.enableCOD !== false
     : selectedHouse?.data.productType !== 'digital' &&
       selectedHouse?.data.productType !== 'data_package' &&
+      !isWifiCard &&
       siteSettings.enableCOD !== false &&
       (selectedHouse?.data.paymentSettings?.method || 'both') !== 'advance';
 
   const canAdvance = isCartCheckout
-    ? siteSettings.enableAdvance !== false
+    ? cartHasWifiCard || siteSettings.enableAdvance !== false
     : selectedHouse?.data.productType === 'digital' ||
       selectedHouse?.data.productType === 'data_package' ||
+      isWifiCard ||
       (siteSettings.enableAdvance !== false &&
         (selectedHouse?.data.paymentSettings?.method || 'both') !== 'cod');
 
@@ -139,12 +170,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     (!isCartCheckout && selectedHouse?.data.paymentSettings?.nagadType) ||
     siteSettings.advanceNagadType ||
     'Personal';
+  const activeRocket = siteSettings.advanceRocket || '';
+  const activeRocketType = siteSettings.advanceRocketType || 'Personal';
 
-  const unitPrice = !isCartCheckout && selectedHouse
-    ? selectedVariation
-      ? Number(selectedVariation.price)
-      : getEffectivePrice(selectedHouse, siteSettings)
-    : 0;
+  const unitPrice =
+    !isCartCheckout && selectedHouse
+      ? getVariationEffectivePrice(selectedHouse, siteSettings, selectedVariation)
+      : 0;
 
   const rawProductTotal = isCartCheckout
     ? cart.reduce((s, i) => s + i.price * i.quantity, 0)
@@ -178,8 +210,18 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const wholesale = Number(selectedHouse?.adminHiddenData?.wholesalePrice) || 0;
   const profit = !isCartCheckout && wholesale > 0 ? Math.max(0, (unitPrice - wholesale) * qty) : 0;
 
-  const currentPayNum = paymentProvider === 'bKash' ? activeBkash : activeNagad;
-  const currentPayType = paymentProvider === 'bKash' ? activeBkashType : activeNagadType;
+  const currentPayNum =
+    paymentProvider === 'bKash'
+      ? activeBkash
+      : paymentProvider === 'Nagad'
+      ? activeNagad
+      : activeRocket;
+  const currentPayType =
+    paymentProvider === 'bKash'
+      ? activeBkashType
+      : paymentProvider === 'Nagad'
+      ? activeNagadType
+      : activeRocketType;
 
   const cleanOfferNum = offerTargetNumber.replace(/\D/g, '');
   const cleanConfirmNum = confirmOfferNumber.replace(/\D/g, '');
@@ -252,6 +294,24 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           lang === 'bn'
             ? 'দুটি অফার নাম্বার এক নয়! অনুগ্রহ করে সঠিকভাবে মিলিয়ে লিখুন।'
             : 'Offer mobile numbers do not match.',
+          'error'
+        );
+        return;
+      }
+    }
+    if (isWifiCard) {
+      if (isWifiInactive) {
+        onNotify(
+          lang === 'bn' ? 'এই কার্ডটি বর্তমানে বিক্রির জন্য বন্ধ আছে।' : 'This Wi-Fi card is currently inactive.',
+          'error'
+        );
+        return;
+      }
+      if (wifiAvailableStock < qty) {
+        onNotify(
+          lang === 'bn'
+            ? `পর্যাপ্ত কার্ড কোড স্টকে নেই (বাকি আছে: ${wifiAvailableStock}টি)।`
+            : `Not enough card stock available (only ${wifiAvailableStock} left).`,
           'error'
         );
         return;
@@ -334,7 +394,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <div className="font-semibold leading-snug line-clamp-2">{selectedHouse.data.title}</div>
                   {selectedVariation && (
                     <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-amber-300 text-[11px] font-bold">
-                      <span>{selectedVariation.label}</span>
+                      <span>{getVariationDisplayLabel(selectedVariation.label, lang)}</span>
                       <span>·</span>
                       <span>× {qty}</span>
                     </div>
@@ -364,7 +424,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       <span className="truncate max-w-[120px] font-medium">{c.title}</span>
                       {c.variation?.label && (
                         <span className="font-bold text-emerald-700 dark:text-amber-300">
-                          ({c.variation.label})
+                          ({getVariationDisplayLabel(c.variation.label, lang)})
                         </span>
                       )}
                       <span className="font-mono-num text-slate-500">×{c.quantity}</span>
@@ -373,20 +433,47 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </div>
               </div>
             )}
-            {!isCartCheckout && (selectedHouse?.data.telecomCompany || selectedHouse?.data.offerValidity) && (
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
-                {selectedHouse.data.telecomCompany && (
-                  <span className="px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950/60">
-                    {getTelecomCategoryLabel(selectedHouse.data.telecomCompany, lang)}
-                  </span>
-                )}
-                {selectedHouse.data.offerValidity && (
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">
-                    {lang === 'bn' ? 'মেয়াদ:' : 'Validity:'} {selectedHouse.data.offerValidity}
-                  </span>
-                )}
-              </div>
-            )}
+            {!isCartCheckout &&
+              (selectedHouse?.data.telecomCompany ||
+                selectedHouse?.data.offerValidity ||
+                isWifiCard) && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                  {isWifiCard && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-100 dark:bg-cyan-950/60 text-cyan-800 dark:text-cyan-300">
+                      <Wifi className="w-3 h-3" />
+                      <span>Wi-Fi Bazar Card</span>
+                    </span>
+                  )}
+                  {selectedHouse?.data.telecomCompany && !isWifiCard && (
+                    <span className="px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950/60">
+                      {getTelecomCategoryLabel(selectedHouse.data.telecomCompany, lang)}
+                    </span>
+                  )}
+                  {selectedHouse?.data.offerValidity && (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">
+                      {lang === 'bn' ? 'মেয়াদ:' : 'Validity:'} {selectedHouse.data.offerValidity}
+                    </span>
+                  )}
+                  {selectedHouse?.data.wifiCardDataDetails && (
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300">
+                      {selectedHouse.data.wifiCardDataDetails}
+                    </span>
+                  )}
+                  {isWifiCard && (
+                    <span
+                      className={`px-2 py-0.5 rounded-md ${
+                        wifiAvailableStock > 0
+                          ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                      }`}
+                    >
+                      {lang === 'bn'
+                        ? `স্টক: ${wifiAvailableStock} টি`
+                        : `Stock: ${wifiAvailableStock}`}
+                    </span>
+                  )}
+                </div>
+              )}
             <div className="flex justify-between text-xs text-slate-500 pt-1">
               <span>{lang === 'bn' ? 'পণ্যের মূল্য' : 'Product Total'}</span>
               <span className="font-mono-num">{formatBDT(rawProductTotal)}</span>
@@ -532,8 +619,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <input
                   type="number"
                   min={selectedHouse?.data.moq || 1}
+                  max={isWifiCard ? Math.max(1, wifiAvailableStock) : undefined}
                   value={qty}
-                  onChange={(e) => setQty(Math.max(selectedHouse?.data.moq || 1, Number(e.target.value) || 1))}
+                  onChange={(e) => {
+                    const minV = selectedHouse?.data.moq || 1;
+                    const raw = Number(e.target.value) || minV;
+                    const clamped = isWifiCard
+                      ? Math.min(Math.max(minV, raw), Math.max(1, wifiAvailableStock))
+                      : Math.max(minV, raw);
+                    setQty(clamped);
+                  }}
                   className="w-full h-11 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm font-mono-num"
                 />
               </div>
@@ -607,7 +702,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
           ) : (
             <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900/60 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
-              {isTelecomOffer
+              {isWifiCard || cartHasWifiCard
+                ? lang === 'bn'
+                  ? '🔐 পেমেন্ট যাচাইয়ের পর অটোমেটিক আপনার কার্ড কোড আনলক হবে ও কপি করার অপশন চলে আসবে। টাকা পেমেন্ট ও অ্যাপ্রুভাল ছাড়া কোনো কোড প্রদর্শিত হয় না।'
+                  : '🔐 Card code(s) remain strictly hidden until payment is verified, then unlock instantly with 1-click Copy in My Orders.'
+                : isTelecomOffer
                 ? lang === 'bn'
                   ? '✓ এটি ড্রাইভ / ডাটা প্যাকেজ অফার — কোনো ডেলিভারি এড্রেস বা কুরিয়ার চার্জ লাগবে না।'
                   : '✓ Telecom / Data offer — no shipping address or courier charge required.'
@@ -662,8 +761,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       : 'border-slate-200 dark:border-emerald-900'
                   }`}
                 >
-                  <div className="text-xs font-bold">{lang === 'bn' ? 'অগ্রিম পেমেন্ট' : 'Advance Pay'}</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">bKash / Nagad</div>
+                  <div className="text-xs font-bold">{lang === 'bn' ? 'অগ্রিম পেমেন্ট' : 'Advance Payment'}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {lang === 'bn'
+                      ? activeRocket
+                        ? 'বিকাশ / নগদ / রকেট'
+                        : 'বিকাশ / নগদ'
+                      : activeRocket
+                      ? 'bKash / Nagad / Rocket'
+                      : 'bKash / Nagad'}
+                  </div>
                 </button>
               )}
             </div>
@@ -671,8 +778,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
           {paymentMethod === 'Advance' && (
             <div className="p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 space-y-3">
+              {siteSettings.enableSslcommerz && siteSettings.sslcommerzStoreLabel && (
+                <div className="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-900 text-[11px] font-semibold text-indigo-800 dark:text-indigo-200">
+                  💳 {siteSettings.sslcommerzStoreLabel}
+                </div>
+              )}
               <div className="flex gap-2">
-                {(['bKash', 'Nagad'] as const).map((prov) => (
+                {(['bKash', 'Nagad', 'Rocket'] as const).map((prov) => (
                   <button
                     key={prov}
                     type="button"
@@ -683,7 +795,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                         : 'bg-white dark:bg-[#071312] border-slate-200 dark:border-emerald-900'
                     }`}
                   >
-                    {prov}
+                    {prov === 'Rocket'
+                      ? lang === 'bn'
+                        ? 'রকেট'
+                        : 'Rocket'
+                      : getPaymentProviderLabel(prov, lang)}
                   </button>
                 ))}
               </div>
@@ -692,7 +808,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-[#071312] border border-slate-200 dark:border-emerald-900">
                   <div className="text-xs">
                     <div className="text-slate-500">
-                      {paymentProvider} ({currentPayType})
+                      {getPaymentProviderLabel(paymentProvider, lang)} ({getPaymentAccountTypeLabel(currentPayType, lang)})
                     </div>
                     <div className="font-mono-num font-bold text-sm">{currentPayNum}</div>
                   </div>
@@ -724,7 +840,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   required
                   value={trxId}
                   onChange={(e) => setTrxId(e.target.value)}
-                  placeholder="TrxID"
+                  placeholder={lang === 'bn' ? 'ট্রানজেকশন আইডি (TrxID)' : 'TrxID'}
                   className="w-full h-10 px-3 rounded-lg bg-white dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm font-mono-num"
                 />
               </div>

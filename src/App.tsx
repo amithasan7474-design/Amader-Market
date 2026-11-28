@@ -21,6 +21,7 @@ import {
 } from './services/offlineCache';
 import type {
   AdminActionRequest,
+  AppNotification,
   AppView,
   CartItem,
   ChatThread,
@@ -39,10 +40,12 @@ import type {
   WithdrawalItem,
 } from './types/marketplace';
 import {
+  DEFAULT_BRAND_LOGO,
   DEFAULT_SITE_SETTINGS,
   getEffectivePrice,
   getParsedReviews,
   getProductShortParam,
+  getVariationEffectivePrice,
   getSafeImage,
   getStoreShortParam,
   isDarkThemePreset,
@@ -50,10 +53,18 @@ import {
   isMainSuperAdminAccount,
   isModeratorOrAbove,
   isSuperAdminAccount,
+  isWifiCardProduct,
   normalizeFooterSettings,
+  resolveBrandLogo,
+  resolveDigitalLoginWarning,
   sortHousesNewestFirst,
   SUPER_ADMIN_EMAIL,
 } from './utils/i18n';
+import {
+  createNotification,
+  logActivity,
+  notifyMainSuperAdmins,
+} from './services/wifiCardService';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { SplashLoader } from './components/SplashLoader';
 import { NavigationShell } from './components/NavigationShell';
@@ -114,7 +125,9 @@ function AppContent({
   const [adminPreviewTheme, setAdminPreviewTheme] = useState<ThemeMode | null>(null);
 
   const [booting, setBooting] = useState(true);
-  const [bootStage, setBootStage] = useState('ক্যাশ পরীক্ষা করা হচ্ছে...');
+  const [bootStage, setBootStage] = useState(() =>
+    localStorage.getItem('appLang') === 'en' ? 'Checking cache...' : 'ক্যাশ পরীক্ষা করা হচ্ছে...'
+  );
   const [bootProgress, setBootProgress] = useState(18);
   const [isSyncing, setIsSyncing] = useState(false);
 
@@ -126,6 +139,9 @@ function AppContent({
   const [storeRequests, setStoreRequests] = useState<StoreRequest[]>([]);
   const [partnerRequests, setPartnerRequests] = useState<PartnerRequest[]>([]);
   const [adminActionRequests, setAdminActionRequests] = useState<AdminActionRequest[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifInitializedRef = useRef(false);
   const [lastSyncAt, setLastSyncAt] = useState<number | undefined>(undefined);
   const [cachedImagesCount, setCachedImagesCount] = useState(0);
 
@@ -226,6 +242,7 @@ function AppContent({
 
   useEffect(() => {
     localStorage.setItem('appLang', lang);
+    document.documentElement.lang = lang === 'bn' ? 'bn' : 'en';
   }, [lang]);
 
   useEffect(() => {
@@ -244,6 +261,8 @@ function AppContent({
     const filtered = rawCats.filter((c) => !isDrivePackageCategory(c));
     return normalizeFooterSettings({
       ...s,
+      enableCampaign11: s.campaign11V2Enabled === true ? s.enableCampaign11 !== false : true,
+      showControlExternalLink: s.showControlExternalLink !== false,
       categories: filtered.length > 0 ? filtered : ['অন্যান্য'],
     });
   };
@@ -517,19 +536,24 @@ function AppContent({
     };
   }, [lang]);
 
-  // 2. Auth & Real-Time Presence Listener
+  // 2. Auth, Live User Notifications & Real-Time Presence Listener
   useEffect(() => {
     let unsubProfile: (() => void) | null = null;
     let unsubConn: (() => void) | null = null;
+    let unsubNotifs: (() => void) | null = null;
 
     const unsubAuth = onAuthStateChanged(auth, (u) => {
       setAuthUser(u);
       if (unsubProfile) unsubProfile();
       if (unsubConn) unsubConn();
+      if (unsubNotifs) unsubNotifs();
 
       if (!u) {
         setUserProfile(null);
         setRole('guest');
+        setNotifications([]);
+        seenNotifIdsRef.current = new Set();
+        notifInitializedRef.current = false;
         return;
       }
 
@@ -549,6 +573,34 @@ function AppContent({
         }
       });
 
+      const notifRef = ref(db, `notifications/${u.uid}`);
+      unsubNotifs = onValue(notifRef, (snap) => {
+        const val = snap.val() as Record<string, Omit<AppNotification, 'id'>> | null;
+        const list: AppNotification[] = val
+          ? Object.keys(val)
+              .map((k) => ({ id: k, ...val[k] }))
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+          : [];
+        setNotifications(list);
+
+        if (!notifInitializedRef.current) {
+          list.forEach((n) => seenNotifIdsRef.current.add(n.id));
+          notifInitializedRef.current = true;
+          return;
+        }
+        list.forEach((n) => {
+          if (!seenNotifIdsRef.current.has(n.id)) {
+            seenNotifIdsRef.current.add(n.id);
+            if (!n.read && n.type === 'card_delivered') {
+              notify(
+                lang === 'bn' ? n.titleBn || n.messageBn : n.titleEn || n.messageEn,
+                'success'
+              );
+            }
+          }
+        });
+      });
+
       const connRef = ref(db, '.info/connected');
       unsubConn = onValue(connRef, (snap) => {
         if (snap.val() === true) {
@@ -562,8 +614,9 @@ function AppContent({
       unsubAuth();
       if (unsubProfile) unsubProfile();
       if (unsubConn) unsubConn();
+      if (unsubNotifs) unsubNotifs();
     };
-  }, []);
+  }, [lang, notify]);
 
   const isMainSuperAdmin = Boolean(authUser && isMainSuperAdminAccount(authUser.email));
   const isSuperAdmin = Boolean(
@@ -808,7 +861,7 @@ function AppContent({
       (h) =>
         h.data?.status === 'pending' &&
         (isMainSuperAdmin ||
-          h.data?.productType !== 'digital' ||
+          (h.data?.productType !== 'digital' && h.data?.productType !== 'wifi_bazar_card') ||
           h.ownerId === authUser.uid ||
           h.data?.ownerId === authUser.uid)
     ).length;
@@ -1044,8 +1097,46 @@ function AppContent({
   };
 
   const handleAddToCart = (h: HouseItem, variation: ProductVariation | null = null) => {
+    if (isWifiCardProduct(h)) {
+      if (!authUser) {
+        notify(
+          lang === 'bn'
+            ? 'Wi-Fi Bazar Card কিনতে অনুগ্রহ করে আগে লগইন করুন।'
+            : 'Please sign in first to buy Wi-Fi Bazar Cards.',
+          'error'
+        );
+        setActiveView('auth');
+        return;
+      }
+      if (h.data.wifiCardStatus === 'inactive') {
+        notify(
+          lang === 'bn' ? 'এই কার্ডটি বর্তমানে বন্ধ আছে।' : 'This Wi-Fi card is currently inactive.',
+          'error'
+        );
+        return;
+      }
+      const avail = Math.max(0, Number(h.data.wifiCardMeta?.availableCount ?? h.data.stock) || 0);
+      if (avail <= 0) {
+        notify(
+          lang === 'bn' ? 'দুঃখিত, এই কার্ডের সব কোড বিক্রি হয়ে গেছে।' : 'Sorry, this Wi-Fi card is out of stock.',
+          'error'
+        );
+        return;
+      }
+      const inCartQty = cart.find((x) => x.id === h.id)?.quantity || 0;
+      if (inCartQty >= avail) {
+        notify(
+          lang === 'bn'
+            ? `কার্টে সর্বোচ্চ ${avail}টি কার্ড যোগ করা যাবে।`
+            : `Maximum ${avail} available card(s) reached in cart.`,
+          'error'
+        );
+        return;
+      }
+    }
+
     const v = variation ?? (h.data.variations && h.data.variations.length > 0 ? h.data.variations[0] : null);
-    const unitPrice = v ? Number(v.price) : getEffectivePrice(h, siteSettings);
+    const unitPrice = getVariationEffectivePrice(h, siteSettings, v);
     const newItem: CartItem = {
       id: h.id,
       title: h.data.title,
@@ -1081,7 +1172,12 @@ function AppContent({
     }
     const subtotal = cart.reduce((s, i) => s + i.price * i.quantity, 0);
     if (subtotal < Number(found.minAmount || 0)) {
-      notify(`Minimum order ৳${found.minAmount} required.`, 'error');
+      notify(
+        lang === 'bn'
+          ? `সর্বনিম্ন ৳${found.minAmount} অর্ডার প্রয়োজন।`
+          : `Minimum order ৳${found.minAmount} required.`,
+        'error'
+      );
       return;
     }
     const disc =
@@ -1094,12 +1190,35 @@ function AppContent({
   };
 
   const handleOrderNow = (h: HouseItem, variation: ProductVariation | null, qty: number) => {
-    if (h.data.productType === 'digital' && !authUser) {
-      notify(
-        siteSettings.digitalLoginWarning ||
-          (lang === 'bn' ? 'ডিজিটাল প্রোডাক্ট কিনতে লগইন করুন!' : 'Please login for digital products.'),
-        'error'
-      );
+    if (isWifiCardProduct(h)) {
+      if (!authUser) {
+        notify(
+          lang === 'bn'
+            ? 'Wi-Fi Bazar Card কিনতে ও কোড সংগ্রহ করতে অনুগ্রহ করে লগইন করুন।'
+            : 'Please sign in to buy Wi-Fi Bazar Cards and unlock your card code.',
+          'error'
+        );
+        setActiveView('auth');
+        return;
+      }
+      if (h.data.wifiCardStatus === 'inactive') {
+        notify(
+          lang === 'bn' ? 'এই কার্ডটি বর্তমানে বন্ধ আছে।' : 'This card is currently inactive.',
+          'error'
+        );
+        return;
+      }
+      const avail = Math.max(0, Number(h.data.wifiCardMeta?.availableCount ?? h.data.stock) || 0);
+      if (avail <= 0) {
+        notify(
+          lang === 'bn' ? 'দুঃখিত, এই কার্ডটি স্টকে নেই।' : 'Sorry, this card is out of stock.',
+          'error'
+        );
+        return;
+      }
+      qty = Math.min(Math.max(1, qty), avail);
+    } else if (h.data.productType === 'digital' && !authUser) {
+      notify(resolveDigitalLoginWarning(siteSettings, lang), 'error');
       setActiveView('auth');
       return;
     }
@@ -1131,6 +1250,80 @@ function AppContent({
     appliedPromoCode?: string;
     promoDiscount?: number;
   }) => {
+    // Prevent duplicate TrxID reuse across non-cancelled orders
+    if (payload.paymentMethod === 'Advance' && payload.trxId.trim()) {
+      const normalizedTrx = payload.trxId.trim().toLowerCase();
+      const duplicateOrder = orders.find(
+        (o) =>
+          o.status !== 'Cancelled' &&
+          (o.trxId || '').trim().toLowerCase() === normalizedTrx
+      );
+      if (duplicateOrder) {
+        notify(
+          lang === 'bn'
+            ? 'এই TrxID ইতিমধ্যেই একটি অর্ডারে ব্যবহার করা হয়েছে! অনুগ্রহ করে সঠিক নতুন TrxID দিন।'
+            : 'This TrxID has already been used! Please enter a valid unique TrxID.',
+          'error'
+        );
+        return;
+      }
+    }
+
+    const includesWifiCard = isCartCheckout
+      ? cart.some((ci) => isWifiCardProduct(houses.find((h) => h.id === ci.id)))
+      : isWifiCardProduct(selectedHouse);
+
+    // Live stock & active check before writing order
+    if (includesWifiCard) {
+      if (isCartCheckout) {
+        for (const ci of cart) {
+          const h = houses.find((x) => x.id === ci.id);
+          if (h && isWifiCardProduct(h)) {
+            if (h.data.wifiCardStatus === 'inactive') {
+              notify(
+                lang === 'bn'
+                  ? `"${h.data.title}" কার্ডটি বর্তমানে বন্ধ আছে।`
+                  : `"${h.data.title}" is currently inactive.`,
+                'error'
+              );
+              return;
+            }
+            const avail = Math.max(0, Number(h.data.wifiCardMeta?.availableCount ?? h.data.stock) || 0);
+            if (avail < ci.quantity) {
+              notify(
+                lang === 'bn'
+                  ? `"${h.data.title}" এর মাত্র ${avail}টি কোড বাকি আছে।`
+                  : `Only ${avail} code(s) remaining for "${h.data.title}".`,
+                'error'
+              );
+              return;
+            }
+          }
+        }
+      } else if (selectedHouse) {
+        if (selectedHouse.data.wifiCardStatus === 'inactive') {
+          notify(
+            lang === 'bn' ? 'এই কার্ডটি বর্তমানে বন্ধ আছে।' : 'This Wi-Fi card is currently inactive.',
+            'error'
+          );
+          return;
+        }
+        const avail = Math.max(
+          0,
+          Number(selectedHouse.data.wifiCardMeta?.availableCount ?? selectedHouse.data.stock) || 0
+        );
+        if (avail < payload.quantity) {
+          notify(
+            lang === 'bn'
+              ? `দুঃখিত, বর্তমানে মাত্র ${avail}টি কার্ড কোড স্টকে আছে।`
+              : `Sorry, only ${avail} card code(s) currently available.`,
+            'error'
+          );
+          return;
+        }
+      }
+    }
+
     const orderDoc: Record<string, unknown> = {
       userId: authUser ? authUser.uid : 'guest',
       userEmail: authUser ? authUser.email : 'guest@example.com',
@@ -1151,6 +1344,9 @@ function AppContent({
       profit: payload.profit,
     };
 
+    if (includesWifiCard) {
+      orderDoc.cardDeliveryStatus = 'pending';
+    }
     if (payload.offerTargetNumber) {
       orderDoc.offerTargetNumber = payload.offerTargetNumber;
     }
@@ -1179,11 +1375,51 @@ function AppContent({
       orderDoc.sellerId = selectedHouse.ownerId || selectedHouse.data.ownerId || 'admin';
       orderDoc.quantity = payload.quantity;
       orderDoc.selectedVariation = payload.selectedVariation;
+      if (isWifiCardProduct(selectedHouse)) {
+        orderDoc.cardValidity = selectedHouse.data.offerValidity || '';
+        orderDoc.wifiCardDataDetails = selectedHouse.data.wifiCardDataDetails || '';
+      }
     }
 
     const newRef = await push(ref(db, 'orders'), orderDoc);
     if (newRef.key) {
       await update(ref(db, `orders/${newRef.key}`), { orderId: newRef.key });
+    }
+
+    if (includesWifiCard && newRef.key) {
+      const sellerUid = String(orderDoc.sellerId || '');
+      const cardTitle = String(
+        orderDoc.productTitle || (lang === 'bn' ? 'Wi-Fi Bazar Card' : 'Wi-Fi Bazar Card')
+      );
+      if (sellerUid && sellerUid !== 'admin') {
+        await createNotification(sellerUid, {
+          type: 'new_card_order',
+          titleBn: 'নতুন Wi-Fi Card পেমেন্ট অর্ডার!',
+          titleEn: 'New Wi-Fi Card Order!',
+          messageBn: `${payload.name} "${cardTitle}" অর্ডার করেছেন (TrxID: ${payload.trxId || 'N/A'})। পেমেন্ট যাচাই করে অটো-ডেলিভারি দিন।`,
+          messageEn: `${payload.name} ordered "${cardTitle}" (TrxID: ${payload.trxId || 'N/A'}). Verify payment to auto-deliver code.`,
+          orderId: newRef.key,
+          houseId: selectedHouse?.id,
+        });
+      }
+      await notifyMainSuperAdmins(users, {
+        type: 'new_card_order',
+        titleBn: 'নতুন Wi-Fi Card অর্ডার এসেছে',
+        titleEn: 'New Wi-Fi Card Order Received',
+        messageBn: `${payload.name} "${cardTitle}" (${payload.quantity || 1}টি) — TrxID: ${payload.trxId || 'N/A'}`,
+        messageEn: `${payload.name} ordered "${cardTitle}" (×${payload.quantity || 1}) — TrxID: ${payload.trxId || 'N/A'}`,
+        orderId: newRef.key,
+        houseId: selectedHouse?.id,
+      });
+      await logActivity({
+        action: 'new_wifi_card_order',
+        actorUid: authUser?.uid || 'guest',
+        actorName: payload.name,
+        actorEmail: authUser?.email || '',
+        targetId: newRef.key,
+        targetTitle: cardTitle,
+        details: `Order ৳${payload.totalPrice} · ${payload.paymentProvider} TrxID: ${payload.trxId}`,
+      });
     }
 
     if (isCartCheckout) {
@@ -1194,7 +1430,13 @@ function AppContent({
 
     setCheckoutOpen(false);
     notify(
-      lang === 'bn' ? 'আপনার অর্ডার সফলভাবে সম্পন্ন হয়েছে!' : 'Order placed successfully!',
+      includesWifiCard
+        ? lang === 'bn'
+          ? 'অর্ডার সম্পন্ন! পেমেন্ট যাচাইয়ের পর অটোমেটিক কার্ড কোড আনলক হয়ে যাবে।'
+          : 'Order submitted! Your card code will unlock automatically after verification.'
+        : lang === 'bn'
+        ? 'আপনার অর্ডার সফলভাবে সম্পন্ন হয়েছে!'
+        : 'Order placed successfully!',
       'success'
     );
     if (authUser) setActiveView('orders');
@@ -1212,7 +1454,7 @@ function AppContent({
     }
     const targetUser = users.find((u) => u.uid === sellerId);
     setActiveChatId(`${authUser.uid}_${sellerId}`);
-    setChatTargetName(targetUser?.storeName || targetUser?.name || 'Seller');
+    setChatTargetName(targetUser?.storeName || targetUser?.name || (lang === 'bn' ? 'সেলার' : 'Seller'));
     setChatOpen(true);
   };
 
@@ -1224,7 +1466,10 @@ function AppContent({
     }
     const sa = users.find((u) => (u.email || '').toLowerCase() === SUPER_ADMIN_EMAIL);
     if (!sa) {
-      notify('Admin is currently unavailable.', 'error');
+      notify(
+        lang === 'bn' ? 'এডমিন বর্তমানে উপলব্ধ নন।' : 'Admin is currently unavailable.',
+        'error'
+      );
       return;
     }
     if (sa.uid === authUser.uid) {
@@ -1232,7 +1477,7 @@ function AppContent({
       return;
     }
     setActiveChatId(`${authUser.uid}_${sa.uid}`);
-    setChatTargetName('Amader Market Admin');
+    setChatTargetName(lang === 'bn' ? 'আমাদের মার্কেট এডমিন' : 'Amader Market Admin');
     setChatOpen(true);
   };
 
@@ -1345,8 +1590,14 @@ function AppContent({
           <div className="max-w-lg mx-auto px-4 py-16 text-center">
             <div className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-3xl p-8 space-y-4">
               <img
-                src="/pwa-192x192.png"
-                alt="Amader Market"
+                src={resolveBrandLogo(siteSettings.logo)}
+                alt={siteSettings.appName || 'Amader Market'}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (e.currentTarget.src !== DEFAULT_BRAND_LOGO) {
+                    e.currentTarget.src = DEFAULT_BRAND_LOGO;
+                  }
+                }}
                 className="w-20 h-20 rounded-2xl mx-auto object-cover"
               />
               <h1 className="font-display text-2xl font-bold">
@@ -1501,10 +1752,16 @@ function AppContent({
                 orders={orders}
                 houses={houses}
                 siteSettings={siteSettings}
+                notifications={notifications}
                 currentUserUid={authUser?.uid}
                 lang={lang}
                 onOpenProduct={handleSelectProduct}
                 onGoLogin={() => setActiveView('auth')}
+                onMarkNotificationRead={(notifId) => {
+                  if (authUser?.uid) {
+                    update(ref(db, `notifications/${authUser.uid}/${notifId}`), { read: true });
+                  }
+                }}
                 onNotify={notify}
               />
             )}
@@ -1512,7 +1769,7 @@ function AppContent({
             {activeView === 'wishlist' && (
               <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-5 space-y-5">
                 <h1 className="font-display text-xl sm:text-2xl font-bold">
-                  {lang === 'bn' ? 'পছন্দের তালিকা (Wishlist)' : 'Saved Wishlist'}
+                  {lang === 'bn' ? 'পছন্দের তালিকা' : 'Saved Wishlist'}
                 </h1>
                 {wishlistedHouses.length === 0 ? (
                   <div className="rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 p-10 text-center text-sm text-slate-500">
@@ -1686,6 +1943,7 @@ function AppContent({
         selectedVariation={checkoutVariation}
         initialQty={checkoutQty}
         cart={cart}
+        houses={houses}
         cartDiscount={cartDiscount}
         siteSettings={siteSettings}
         userProfile={userProfile}

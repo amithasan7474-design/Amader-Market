@@ -43,7 +43,7 @@ export const StoreView: React.FC<StoreViewProps> = ({
     storeUser?.name ||
     storeProducts[0]?.data?.storeName ||
     storeProducts[0]?.data?.ownerName ||
-    'Amader Market Store';
+    (lang === 'bn' ? 'আমাদের মার্কেট স্টোর' : 'Amader Market Store');
   const storeLogo = storeUser?.storeLogo || storeUser?.profilePic || storeProducts[0]?.data?.storeLogo;
 
   const copyStoreLink = () => {

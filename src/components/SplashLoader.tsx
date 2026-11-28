@@ -1,5 +1,6 @@
 import React from 'react';
 import type { LangCode } from '../types/marketplace';
+import { DEFAULT_BRAND_LOGO } from '../utils/i18n';
 
 interface SplashLoaderProps {
   stage: string;
@@ -13,8 +14,8 @@ export const SplashLoader: React.FC<SplashLoaderProps> = ({ stage, progress, lan
       <div className="w-full max-w-sm flex flex-col items-center text-center">
         <div className="relative w-32 h-32 rounded-3xl overflow-hidden shadow-2xl border border-amber-400/25 bg-[#043934] flex items-center justify-center mb-6">
           <img
-            src="/pwa-512x512.png"
-            alt="Amader Market Logo"
+            src={DEFAULT_BRAND_LOGO}
+            alt={lang === 'bn' ? 'আমাদের মার্কেট লোগো' : 'Amader Market Logo'}
             className="w-full h-full object-cover"
           />
         </div>

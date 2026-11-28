@@ -1,4 +1,26 @@
-import type { HouseItem, LangCode, ProductReview, SiteSettings, ThemeMode, UserProfile, UserRole } from '../types/marketplace';
+import defaultBrandLogo from '../assets/brand-logo.png';
+import type { HouseItem, LangCode, ProductReview, ProductVariation, SiteSettings, ThemeMode, UserProfile, UserRole } from '../types/marketplace';
+
+export const DEFAULT_BRAND_LOGO = defaultBrandLogo;
+
+const LEGACY_LOCAL_LOGO_PATHS = new Set([
+  '/app-logo.png',
+  'app-logo.png',
+  '/pwa-192x192.png',
+  'pwa-192x192.png',
+  '/pwa-512x512.png',
+  'pwa-512x512.png',
+  '/apple-touch-icon.png',
+  'apple-touch-icon.png',
+]);
+
+export function resolveBrandLogo(rawLogo?: string | null): string {
+  const trimmed = (rawLogo || '').trim();
+  if (!trimmed || LEGACY_LOCAL_LOGO_PATHS.has(trimmed)) {
+    return DEFAULT_BRAND_LOGO;
+  }
+  return trimmed;
+}
 
 export const MAIN_SUPER_ADMIN_EMAIL = 'amithasanai7474@gmail.com';
 export const SUPER_ADMIN_EMAIL = MAIN_SUPER_ADMIN_EMAIL;
@@ -70,91 +92,54 @@ export function getStoreShareUrl(sellerId: string, storeName?: string): string {
 export function buildProductShareText(
   house: HouseItem,
   siteSettings: SiteSettings,
-  users: UserProfile[],
+  _users: UserProfile[],
   lang: LangCode = 'bn'
 ): { url: string; bodyText: string; fullCopyText: string } {
   const d = house.data || {};
   const url = getProductShareUrl(house.id, d.title);
-  const sellerName = getDisplayOwnerName(house, users);
-  const reviews = getParsedReviews(house);
-  const avgRating =
-    reviews.length > 0
-      ? (reviews.reduce((s, r) => s + (Number(r.rating) || 5), 0) / reviews.length).toFixed(1)
-      : null;
+  const title = (d.title || 'Amader Market Product').trim();
 
   const now = Date.now();
   const flash = isFlashActive(house, now);
   const c11 = isCampaign11Active(house, siteSettings, now);
 
   const lines: string[] = [];
-  lines.push(`🛍️ *${(d.title || 'Amader Market Product').trim()}*`);
-  lines.push('━━━━━━━━━━━━━━━━━━');
+  lines.push(`🛍️ *${title}*`);
 
-  if (d.category) {
-    lines.push(
-      lang === 'bn' ? `📂 ক্যাটাগরি: ${d.category}` : `📂 Category: ${d.category}`
-    );
-  }
-  if (d.telecomCompany) {
-    lines.push(
-      lang === 'bn'
-        ? `📡 অপারেটর: ${getTelecomCategoryLabel(d.telecomCompany, lang)}`
-        : `📡 Operator: ${getTelecomCategoryLabel(d.telecomCompany, lang)}`
-    );
-  }
-  if (d.offerValidity) {
-    lines.push(
-      lang === 'bn' ? `⏳ মেয়াদ: ${d.offerValidity}` : `⏳ Validity: ${d.offerValidity}`
-    );
-  }
-  if (d.location) {
-    lines.push(
-      lang === 'bn' ? `📍 লোকেশন: ${d.location}` : `📍 Location: ${d.location}`
-    );
-  }
-  if (sellerName) {
-    lines.push(lang === 'bn' ? `🏪 স্টোর: ${sellerName}` : `🏪 Store: ${sellerName}`);
-  }
-  if (avgRating) {
-    lines.push(
-      lang === 'bn'
-        ? `⭐ রেটিং: ${avgRating} (${reviews.length}টি রিভিউ)`
-        : `⭐ Rating: ${avgRating} (${reviews.length} reviews)`
-    );
-  }
-  if (c11 || flash) {
-    lines.push(
-      c11
-        ? lang === 'bn'
-          ? '🔥 ১১.১১ বিশেষ অফার চলছে!'
-          : '🔥 11.11 Mega Campaign Active!'
-        : lang === 'bn'
-        ? '⚡ ফ্ল্যাশ ডিল অফার চলছে!'
-        : '⚡ Flash Deal Active!'
-    );
-  }
-  if (d.stock !== undefined && Number(d.stock) > 0) {
-    lines.push(
-      lang === 'bn' ? `📦 স্টক: ${d.stock}টি এভেইলেবল` : `📦 Stock: ${d.stock} available`
-    );
-  }
-
-  const desc = (d.description || '').trim();
-  if (desc) {
+  if (c11 && flash) {
     lines.push('');
-    lines.push(lang === 'bn' ? '📝 বিস্তারিত বিবরণ:' : '📝 Product Details:');
-    lines.push(desc);
+    lines.push(
+      lang === 'bn'
+        ? '🔥 ১১.১১ ও ফ্ল্যাশ সেলে বিশেষ ডিসকাউন্ট চলছে'
+        : '🔥 11.11 & Flash Sale Special Discount Active'
+    );
+  } else if (c11) {
+    lines.push('');
+    lines.push(
+      lang === 'bn'
+        ? '🔥 ১১.১১ সেলে বিশেষ ডিসকাউন্ট চলছে'
+        : '🔥 11.11 Sale Special Discount Active'
+    );
+  } else if (flash) {
+    lines.push('');
+    lines.push(
+      lang === 'bn'
+        ? '⚡ ফ্ল্যাশ সেলে বিশেষ ডিসকাউন্ট চলছে'
+        : '⚡ Flash Sale Special Discount Active'
+    );
   }
 
   lines.push('');
   lines.push(
     lang === 'bn'
-      ? '✨ দাম জানতে ও অর্ডার করতে নিচের লিংকে ক্লিক করুন 👇'
-      : '✨ Tap the link below to view the price & order 👇'
+      ? '👉 দেখতে ও অর্ডার করতে ক্লিক করুন'
+      : '👉 Tap to view & order'
   );
+  lines.push('');
+  lines.push('👇');
 
   const bodyText = lines.join('\n');
-  const fullCopyText = `${bodyText}\n🔗 ${url}`;
+  const fullCopyText = `${bodyText}\n${url}`;
   return { url, bodyText, fullCopyText };
 }
 
@@ -176,7 +161,7 @@ export async function shareMarketplaceUrl(opts: {
     }
   }
   try {
-    await navigator.clipboard.writeText(copyText || (text ? `${text}\n🔗 ${url}` : url));
+    await navigator.clipboard.writeText(copyText || (text ? `${text}\n${url}` : url));
     onCopied?.();
   } catch {
     // ignore clipboard restrictions
@@ -239,7 +224,7 @@ export function getRoleLabel(
 export function openExternalUrl(rawUrl: string): void {
   const url = (rawUrl || '').trim();
   if (!url) return;
-  const full = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+  const full = /^(https?:|mailto:|tel:)/i.test(url) ? url : `https://${url}`;
   const androidBridge = (
     window as unknown as { AmaderAndroid?: { openExternal?: (u: string) => void } }
   ).AmaderAndroid;
@@ -247,12 +232,20 @@ export function openExternalUrl(rawUrl: string): void {
     androidBridge.openExternal(full);
     return;
   }
-  window.open(full, '_blank', 'noopener,noreferrer');
+  const anchor = document.createElement('a');
+  anchor.href = full;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   defaultTheme: 'dark',
-  enableCampaign11: false,
+  enableCampaign11: true,
+  campaign11V2Enabled: true,
   campaign11Title: '১১.১১ মেগা ক্যাম্পেইন (11.11 Sale)',
   campaign11DurationHours: 48,
   campaign11EndTime: 0,
@@ -266,8 +259,8 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   enableOrderPreview: true,
   appName: 'Amader Market',
   loadingText: 'Amader Market',
-  logo: '/app-logo.png',
-  footerLogo: '/app-logo.png',
+  logo: DEFAULT_BRAND_LOGO,
+  footerLogo: DEFAULT_BRAND_LOGO,
   footerTitle: 'Amader Market',
   footerSubtitle: 'At Technology Ltd',
   footerDesc: '⏳ সীমিত সংখ্যক সেলার এডমিন নেওয়া হবে — দেরি না করে এখনই আবেদন করুন!',
@@ -292,6 +285,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   enableAdvance: true,
   enableTelecomSection: true,
   enableDataPackageSelling: true,
+  enableWifiCardSection: true,
   maintenance: false,
   registration: true,
   showClock: true,
@@ -300,6 +294,11 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   advanceBkashType: 'Personal',
   advanceNagad: '',
   advanceNagadType: 'Personal',
+  advanceRocket: '',
+  advanceRocketType: 'Personal',
+  enableSslcommerz: false,
+  sslcommerzStoreLabel: '',
+  sellerCommissionPercent: 0,
   storeBkash: '',
   storeBkashType: 'Personal',
   storeNagad: '',
@@ -320,6 +319,8 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   autoScrollBanner: true,
   enableStaffSuperAdminChat: true,
   showHeroCard: true,
+  showControlExternalLink: true,
+  controlExternalUrl: '',
   mainSuperAdminSupportPhone: '',
   assistantSuperAdminSupportPhone: '',
 };
@@ -338,6 +339,7 @@ const DICT: Record<LangCode, Record<string, string>> = {
     all_products: 'সকল প্রোডাক্ট',
     flash_sale: 'ফ্ল্যাশ সেল',
     telecom_zone: 'টেলিকম ও সিম জোন',
+    wifi_bazar_zone: 'Wi-Fi Bazar Card জোন',
     no_prod: 'কোনো প্রোডাক্ট পাওয়া যায়নি।',
     load_more: 'আরও প্রোডাক্ট দেখুন',
     login: 'লগইন',
@@ -386,6 +388,7 @@ const DICT: Record<LangCode, Record<string, string>> = {
     all_products: 'All Products',
     flash_sale: 'Flash Sale',
     telecom_zone: 'Telecom & SIM Zone',
+    wifi_bazar_zone: 'Wi-Fi Bazar Card Zone',
     no_prod: 'No products matched your search.',
     load_more: 'Load More Products',
     login: 'Login',
@@ -465,12 +468,29 @@ export function isFlashActive(h: HouseItem, now = Date.now()): boolean {
 export function isCampaign11Active(
   h: HouseItem,
   settings: SiteSettings,
-  now = Date.now()
+  _now = Date.now()
 ): boolean {
-  if (!settings.enableCampaign11) return false;
-  if (settings.campaign11EndTime && Number(settings.campaign11EndTime) < now) return false;
+  const enabled = settings.campaign11V2Enabled === true ? settings.enableCampaign11 !== false : true;
+  if (!enabled) return false;
   const c11 = h?.data?.campaign11;
   return Boolean(c11 && c11.active && Number(c11.discount) > 0);
+}
+
+export function getCampaign11RemainingMs(settings: SiteSettings, now = Date.now()): number {
+  const end = Number(settings.campaign11EndTime) || 0;
+  if (end > now) {
+    return end - now;
+  }
+  const cycleHours = Math.max(1, Number(settings.campaign11DurationHours) || 48);
+  const cycleMs = cycleHours * 3600000;
+  return cycleMs - (now % cycleMs);
+}
+
+export function getCampaign11BadgeLabel(h: HouseItem): string {
+  const c11 = h?.data?.campaign11;
+  if (!c11 || !c11.active || Number(c11.discount) <= 0) return '11.11';
+  const disc = Number(c11.discount) || 0;
+  return c11.type === 'percent' ? `11.11 · -${disc}%` : `11.11 · -৳${disc}`;
 }
 
 export function getOriginalPrice(h: HouseItem, variationIdx = 0): number {
@@ -482,13 +502,13 @@ export function getOriginalPrice(h: HouseItem, variationIdx = 0): number {
   return Number(h.data.rent) || 0;
 }
 
-export function getEffectivePrice(
+export function applyItemDiscounts(
   h: HouseItem,
+  basePrice: number,
   settings: SiteSettings,
-  variationIdx = 0,
   now = Date.now()
 ): number {
-  let base = getOriginalPrice(h, variationIdx);
+  let base = Number(basePrice) || 0;
   if (isFlashActive(h, now) && (!h.data.variations || h.data.variations.length === 0)) {
     base = Number(h.data.flashPrice) || base;
   }
@@ -501,6 +521,28 @@ export function getEffectivePrice(
     return Math.max(0, base - disc);
   }
   return base;
+}
+
+export function getEffectivePrice(
+  h: HouseItem,
+  settings: SiteSettings,
+  variationIdx = 0,
+  now = Date.now()
+): number {
+  return applyItemDiscounts(h, getOriginalPrice(h, variationIdx), settings, now);
+}
+
+export function getVariationEffectivePrice(
+  h: HouseItem,
+  settings: SiteSettings,
+  variation?: ProductVariation | null,
+  now = Date.now()
+): number {
+  if (variation) {
+    const base = Number(variation.price) || Number(h.data.rent) || 0;
+    return applyItemDiscounts(h, base, settings, now);
+  }
+  return getEffectivePrice(h, settings, 0, now);
 }
 
 export function getStockProgressPercent(h: HouseItem): number {
@@ -775,10 +817,14 @@ export function isVipSimProduct(h?: HouseItem | null): boolean {
   return h?.data?.productType === 'vip_sim';
 }
 
+export function isWifiCardProduct(h?: HouseItem | null): boolean {
+  return h?.data?.productType === 'wifi_bazar_card';
+}
+
 export function isTelecomDriveProduct(h?: HouseItem | null): boolean {
   if (!h?.data) return false;
   const pType = h.data.productType;
-  if (pType === 'vip_sim') return false;
+  if (pType === 'vip_sim' || pType === 'wifi_bazar_card') return false;
   if (pType === 'telecom' || pType === 'data_package') {
     return true;
   }
@@ -805,12 +851,14 @@ export function normalizeFooterSettings(s: SiteSettings): SiteSettings {
   const isLegacyDesc =
     !s.footerDesc || (!s.footerCustomized && s.footerDesc.trim() === 'নিরাপদ কেনাকাটা');
   const isLegacyLogo =
-    !s.footerLogo || (!s.footerCustomized && s.footerLogo.trim() === '/pwa-192x192.png');
+    !s.footerLogo ||
+    (!s.footerCustomized && LEGACY_LOCAL_LOGO_PATHS.has(s.footerLogo.trim()));
 
+  const resolvedMainLogo = resolveBrandLogo(s.logo);
   return {
     ...s,
-    logo: s.logo || '/app-logo.png',
-    footerLogo: isLegacyLogo ? '/app-logo.png' : s.footerLogo,
+    logo: resolvedMainLogo,
+    footerLogo: isLegacyLogo ? resolvedMainLogo : resolveBrandLogo(s.footerLogo),
     footerTitle: s.footerTitle || s.appName || 'Amader Market',
     footerSubtitle: isLegacySubtitle ? 'At Technology Ltd' : s.footerSubtitle,
     footerDesc: isLegacyDesc
@@ -836,5 +884,639 @@ export function getWhatsAppUrl(rawPhone?: string | null, text?: string): string 
   const msg = text ? `?text=${encodeURIComponent(text)}` : '';
   return `https://wa.me/${normalized}${msg}`;
 }
+
+const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+
+export function toEnglishDigits(input: string): string {
+  return (input || '').replace(/[০-৯]/g, (d) => String(BN_DIGITS.indexOf(d)));
+}
+
+export function toBengaliDigits(input: string): string {
+  return (input || '').replace(/(?<!01|\+880)\b\d+\b/g, (num) => {
+    if (/^01\d{9}$/.test(num) || /^8801\d{9}$/.test(num)) return num;
+    return num.replace(/\d/g, (d) => BN_DIGITS[Number(d)] ?? d);
+  });
+}
+
+function normalizeBengaliScript(s: string): string {
+  return (s || '')
+    .replace(/ড়/g, 'ড়')
+    .replace(/ঢ়/g, 'ঢ়')
+    .replace(/য়/g, 'য়');
+}
+
+const EXACT_TRANSLATIONS: Array<{ bn: string; en: string }> = [
+  {
+    bn: '⏳ সীমিত সংখ্যক সেলার এডমিন নেওয়া হবে — দেরি না করে এখনই আবেদন করুন!',
+    en: '⏳ Limited seller admin slots available — apply now before spots fill up!',
+  },
+  {
+    bn: 'ডিজিটাল প্রোডাক্ট কিনতে অনুগ্রহ করে লগইন করুন।',
+    en: 'Please login to buy digital products.',
+  },
+  {
+    bn: '১১.১১ মেগা ক্যাম্পেইন (11.11 Sale)',
+    en: '11.11 Mega Campaign',
+  },
+  {
+    bn: '১১.১১ মেগা ক্যাম্পেইন',
+    en: '11.11 Mega Campaign',
+  },
+  {
+    bn: 'বিশ্বসেরা সেল কালেকশন',
+    en: 'WORLD BEST SELL',
+  },
+  {
+    bn: 'বাংলাদেশের বিশ্বস্ত অনলাইন মার্কেটপ্লেস',
+    en: 'Trusted Online Marketplace of Bangladesh',
+  },
+  {
+    bn: 'বাংলাদেশের সেরা মার্কেটপ্লেস',
+    en: 'Best Marketplace in Bangladesh',
+  },
+  {
+    bn: 'নিরাপদ কেনাকাটা',
+    en: 'Safe & Trusted Shopping',
+  },
+];
+
+const BN_TO_EN_PHRASES: Array<[string, string]> = [
+  ['আসসালামু আলাইকুম', 'Assalamu Alaikum'],
+  ['আমাদের মার্কেটে স্বাগতম', 'Welcome to Amader Market'],
+  ['সবাইকে স্বাগতম', 'Welcome everyone'],
+  ['সম্মানিত গ্রাহক', 'Dear Customers'],
+  ['সম্মানিত ক্রেতা', 'Dear Buyers'],
+  ['প্রিয় গ্রাহক', 'Dear Customers'],
+  ['গুরুত্বপূর্ণ নোটিশ', 'Important Notice'],
+  ['বিশেষ বিজ্ঞপ্তি', 'Special Notice'],
+  ['জরুরি নোটিশ', 'Urgent Notice'],
+  ['জরুরী নোটিশ', 'Urgent Notice'],
+  ['ফ্রি হোম ডেলিভারি', 'Free Home Delivery'],
+  ['ক্যাশ অন ডেলিভারি', 'Cash on Delivery'],
+  ['পণ্য হাতে পেয়ে টাকা', 'Cash on delivery'],
+  ['অগ্রিম পেমেন্ট', 'Advance Payment'],
+  ['ফ্রি ডেলিভারি', 'Free Delivery'],
+  ['হোম ডেলিভারি', 'Home Delivery'],
+  ['ডেলিভারি চার্জ', 'Delivery Charge'],
+  ['সারা বাংলাদেশে', 'Across Bangladesh'],
+  ['সারা বাংলাদেশ', 'All Bangladesh'],
+  ['ঢাকার ভেতরে', 'Inside Dhaka'],
+  ['ঢাকার ভিতরে', 'Inside Dhaka'],
+  ['ঢাকার বাহিরে', 'Outside Dhaka'],
+  ['ঢাকার বাইরে', 'Outside Dhaka'],
+  ['সীমিত সময়ের জন্য', 'For a limited time'],
+  ['সীমিত সময়ের জন্য', 'For a limited time'],
+  ['সীমিত সংখ্যক', 'Limited number of'],
+  ['সীমিত স্টক', 'Limited stock'],
+  ['স্টক সীমিত', 'Limited stock'],
+  ['স্টকে আছে', 'In stock'],
+  ['স্টক শেষ', 'Out of stock'],
+  ['এখনই অর্ডার করুন', 'Order Now'],
+  ['এখনি অর্ডার করুন', 'Order Now'],
+  ['এখনই আবেদন করুন', 'Apply Now'],
+  ['এখনই কিনুন', 'Buy Now'],
+  ['দেরি না করে', 'Without delay'],
+  ['যোগাযোগ করুন', 'Contact Us'],
+  ['ইনবক্স করুন', 'Inbox Us'],
+  ['মেসেজ দিন', 'Message Us'],
+  ['মেসেজ করুন', 'Message Us'],
+  ['অর্ডার করুন', 'Order Now'],
+  ['আবেদন করুন', 'Apply'],
+  ['লগইন করুন', 'Please Login'],
+  ['রেজিস্টার করুন', 'Register Now'],
+  ['অপেক্ষা করুন', 'Please Wait'],
+  ['চেষ্টা করুন', 'Try Again'],
+  ['ভিজিট করুন', 'Visit'],
+  ['ক্লিক করুন', 'Click'],
+  ['কল করুন', 'Call'],
+  ['বিস্তারিত জানতে', 'For details'],
+  ['পাওয়া যাচ্ছে', 'Available'],
+  ['পাওয়া যাচ্ছে', 'Available'],
+  ['পাওয়া যায়', 'Available'],
+  ['পাওয়া যায়', 'Available'],
+  ['সকল প্রোডাক্টে', 'On all products'],
+  ['সব প্রোডাক্টে', 'On all products'],
+  ['সকল পণ্যে', 'On all products'],
+  ['সব পণ্যে', 'On all products'],
+  ['নতুন প্রোডাক্ট', 'New Products'],
+  ['নতুন পণ্য', 'New Products'],
+  ['কম দামে', 'at best price'],
+  ['সেরা দামে', 'at best price'],
+  ['মেইন সুপার এডমিন', 'Main Super Admin'],
+  ['সহকারী সুপার এডমিন', 'Assistant Super Admin'],
+  ['সুপার এডমিন', 'Super Admin'],
+  ['সেলার এডমিন', 'Seller Admin'],
+  ['বিশেষ ডিসকাউন্ট', 'Special Discount'],
+  ['বিশেষ অফার', 'Special Offer'],
+  ['বিশেষ ছাড়', 'Special Discount'],
+  ['ধামাকা অফার', 'Dhamaka Offer'],
+  ['ধামাকা সেল', 'Dhamaka Sale'],
+  ['মেগা ক্যাম্পেইন', 'Mega Campaign'],
+  ['মেগা অফার', 'Mega Offer'],
+  ['মেগা সেল', 'Mega Sale'],
+  ['ফ্ল্যাশ ডিল', 'Flash Deal'],
+  ['ফ্ল্যাশ সেল', 'Flash Sale'],
+  ['প্রোমো কোড', 'Promo Code'],
+  ['অনলাইন মার্কেটপ্লেস', 'Online Marketplace'],
+  ['সবার জন্য', 'For everyone'],
+  ['নেওয়া হবে', 'will be recruited'],
+  ['নেওয়া হবে', 'will be recruited'],
+  ['বন্ধ আছে', 'is Closed'],
+  ['চালু আছে', 'is Open'],
+  ['চলছে', 'is Ongoing'],
+  ['শুরু হয়েছে', 'has Started'],
+  ['শুরু হয়েছে', 'has Started'],
+  ['এসেছে', 'has arrived'],
+  ['স্বাগতম', 'Welcome'],
+  ['সতর্কবার্তা', 'Alert Notice'],
+  ['নোটিশ', 'Notice'],
+  ['ঘোষণা', 'Announcement'],
+  ['আপডেট', 'Update'],
+  ['সতর্কতা', 'Alert'],
+  ['ডিসকাউন্ট', 'Discount'],
+  ['ছাড়', 'OFF'],
+  ['অফারে', 'on Offer'],
+  ['অফার', 'Offer'],
+  ['ক্যাম্পেইনে', 'in Campaign'],
+  ['ক্যাম্পেইন', 'Campaign'],
+  ['কুপন', 'Coupon'],
+  ['বোনাস', 'Bonus'],
+  ['ডেলিভারি', 'Delivery'],
+  ['পেমেন্ট', 'Payment'],
+  ['বাংলাদেশে', 'in Bangladesh'],
+  ['বাংলাদেশ', 'Bangladesh'],
+  ['মার্কেটপ্লেস', 'Marketplace'],
+  ['মার্কেটে', 'at Market'],
+  ['মার্কেট', 'Market'],
+  ['প্রোডাক্টে', 'on products'],
+  ['প্রোডাক্ট', 'Product'],
+  ['কালেকশন', 'Collection'],
+  ['হেল্পলাইন', 'Helpline'],
+  ['সাপোর্ট', 'Support'],
+  ['হোয়াটসঅ্যাপে', 'on WhatsApp'],
+  ['হোয়াটসঅ্যাপে', 'on WhatsApp'],
+  ['হোয়াটসঅ্যাপ', 'WhatsApp'],
+  ['হোয়াটসঅ্যাপ', 'WhatsApp'],
+  ['কাস্টমার', 'Customer'],
+  ['গ্রাহক', 'Customer'],
+  ['মার্চেন্ট', 'Merchant'],
+  ['মডারেটর', 'Moderator'],
+  ['ম্যানেজার', 'Manager'],
+  ['পার্টনার', 'Partner'],
+  ['বিক্রেতা', 'Seller'],
+  ['সেলার', 'Seller'],
+  ['এডমিন', 'Admin'],
+  ['স্টোর', 'Store'],
+  ['দোকান', 'Shop'],
+  ['পণ্য', 'Product'],
+  ['অর্ডারে', 'on order'],
+  ['অর্ডার', 'Order'],
+  ['নাম্বারে', 'at number'],
+  ['নাম্বার', 'Number'],
+  ['নম্বরে', 'at number'],
+  ['নম্বর', 'Number'],
+  ['লিংকে', 'at link'],
+  ['লিংক', 'Link'],
+  ['রিভিউ', 'Review'],
+  ['বিকাশে', 'via bKash'],
+  ['বিকাশ', 'bKash'],
+  ['নগদে', 'via Nagad'],
+  ['নগদ', 'Nagad'],
+  ['রকেটে', 'via Rocket'],
+  ['রকেট', 'Rocket'],
+  ['সার্ভিস', 'Service'],
+  ['টাকা', 'Tk'],
+  ['ফ্রিতে', 'for Free'],
+  ['ফ্রি', 'Free'],
+  ['নতুন', 'New'],
+  ['বিশ্বস্ত', 'Trusted'],
+  ['নিরাপদ', 'Safe'],
+  ['দ্রুত', 'Fast'],
+  ['সহজ', 'Easy'],
+  ['সেরা', 'Best'],
+  ['সবচেয়ে', 'Most'],
+  ['সকল', 'All'],
+  ['সব', 'All'],
+  ['ভালো', 'Good'],
+  ['মূল্যে', 'at price'],
+  ['মূল্য', 'Price'],
+  ['দামে', 'at price'],
+  ['দাম', 'Price'],
+  ['বিস্তারিত', 'Details'],
+  ['আজকের', "Today's"],
+  ['আজ', 'Today'],
+  ['শুধুমাত্র', 'Only'],
+  ['কেবল', 'Only'],
+  ['ধন্যবাদ', 'Thank you'],
+  ['প্রতিদিন', 'Daily'],
+  ['আমাদের', 'Our'],
+  ['আপনার', 'Your'],
+  ['এখানে', 'Here'],
+  ['পাচ্ছেন', 'Get'],
+  ['পাবেন', 'Will get'],
+  ['ঘণ্টা', 'Hours'],
+  ['দিন', 'Days'],
+  ['মাস', 'Months'],
+  ['বছর', 'Years'],
+  ['সেল', 'Sale'],
+  ['কিনুন', 'Buy'],
+  ['দেখুন', 'View'],
+  ['বন্ধ', 'Closed'],
+  ['চালু', 'Open'],
+  ['এবং', 'and'],
+  ['অথবা', 'or'],
+  ['থেকে', 'from'],
+  ['পর্যন্ত', 'to'],
+  ['জন্য', 'for'],
+  ['সাথে', 'with'],
+  ['আছে', 'available'],
+  ['নেই', 'unavailable'],
+  ['হবে', 'will be'],
+  ['হচ্ছে', 'is ongoing'],
+  ['ও', '&'],
+];
+
+const EN_TO_BN_PHRASES: Array<[string, string]> = [
+  ['for a limited time', 'সীমিত সময়ের জন্য'],
+  ['limited time offer', 'সীমিত সময়ের অফার'],
+  ['limited number of', 'সীমিত সংখ্যক'],
+  ['limited stock', 'সীমিত স্টক'],
+  ['out of stock', 'স্টক শেষ'],
+  ['in stock', 'স্টকে আছে'],
+  ['free home delivery', 'ফ্রি হোম ডেলিভারি'],
+  ['cash on delivery', 'ক্যাশ অন ডেলিভারি'],
+  ['advance payment', 'অগ্রিম পেমেন্ট'],
+  ['free delivery', 'ফ্রি ডেলিভারি'],
+  ['home delivery', 'হোম ডেলিভারি'],
+  ['delivery charge', 'ডেলিভারি চার্জ'],
+  ['across bangladesh', 'সারা বাংলাদেশে'],
+  ['all bangladesh', 'সারা বাংলাদেশ'],
+  ['inside dhaka', 'ঢাকার ভেতরে'],
+  ['outside dhaka', 'ঢাকার বাহিরে'],
+  ['main super admin', 'মেইন সুপার এডমিন'],
+  ['assistant super admin', 'সহকারী সুপার এডমিন'],
+  ['super admin', 'সুপার এডমিন'],
+  ['seller admin', 'সেলার এডমিন'],
+  ['special discount', 'বিশেষ ডিসকাউন্ট'],
+  ['special offer', 'বিশেষ অফার'],
+  ['urgent notice', 'জরুরি নোটিশ'],
+  ['important notice', 'গুরুত্বপূর্ণ নোটিশ'],
+  ['mega campaign', 'মেগা ক্যাম্পেইন'],
+  ['mega sale', 'মেগা সেল'],
+  ['mega offer', 'মেগা অফার'],
+  ['flash sale', 'ফ্ল্যাশ সেল'],
+  ['flash deal', 'ফ্ল্যাশ ডিল'],
+  ['promo code', 'প্রোমো কোড'],
+  ['online marketplace', 'অনলাইন মার্কেটপ্লেস'],
+  ['on all products', 'সকল প্রোডাক্টে'],
+  ['new arrivals', 'নতুন কালেকশন'],
+  ['new products', 'নতুন প্রোডাক্ট'],
+  ['order now', 'এখনই অর্ডার করুন'],
+  ['apply now', 'এখনই আবেদন করুন'],
+  ['buy now', 'এখনই কিনুন'],
+  ['contact us', 'যোগাযোগ করুন'],
+  ['inbox us', 'ইনবক্স করুন'],
+  ['message us', 'মেসেজ করুন'],
+  ['thank you', 'ধন্যবাদ'],
+  ['please wait', 'অপেক্ষা করুন'],
+  ['please login', 'লগইন করুন'],
+  ['world best sell', 'বিশ্বসেরা সেল কালেকশন'],
+  ['welcome to', 'স্বাগতম'],
+  ['welcome', 'স্বাগতম'],
+  ['announcement', 'ঘোষণা'],
+  ['notice', 'নোটিশ'],
+  ['update', 'আপডেট'],
+  ['discount', 'ডিসকাউন্ট'],
+  ['offer', 'অফার'],
+  ['campaign', 'ক্যাম্পেইন'],
+  ['coupon', 'কুপন'],
+  ['delivery', 'ডেলিভারি'],
+  ['payment', 'পেমেন্ট'],
+  ['bangladesh', 'বাংলাদেশ'],
+  ['marketplace', 'মার্কেটপ্লেস'],
+  ['products', 'প্রোডাক্টসমূহ'],
+  ['product', 'প্রোডাক্ট'],
+  ['collection', 'কালেকশন'],
+  ['helpline', 'হেল্পলাইন'],
+  ['support', 'সাপোর্ট'],
+  ['whatsapp', 'হোয়াটসঅ্যাপ'],
+  ['customer', 'কাস্টমার'],
+  ['merchant', 'মার্চেন্ট'],
+  ['moderator', 'মডারেটর'],
+  ['manager', 'ম্যানেজার'],
+  ['partner', 'পার্টনার'],
+  ['seller', 'সেলার'],
+  ['admin', 'এডমিন'],
+  ['store', 'স্টোর'],
+  ['order', 'অর্ডার'],
+  ['today only', 'শুধুমাত্র আজকের জন্য'],
+  ['today', 'আজ'],
+  ['only', 'শুধুমাত্র'],
+  ['available', 'পাওয়া যাচ্ছে'],
+  ['closed', 'বন্ধ'],
+  ['open', 'চালু'],
+  ['free', 'ফ্রি'],
+  ['sale', 'সেল'],
+  ['shop now', 'কিনুন'],
+  ['shop', 'শপ'],
+  ['off', 'ছাড়'],
+];
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function translateDynamicMarketplaceText(
+  rawText: string | undefined | null,
+  lang: LangCode
+): string {
+  const original = (rawText || '').trim();
+  if (!original) return '';
+
+  const normalizedOriginal = normalizeBengaliScript(original);
+  const exactMatch = EXACT_TRANSLATIONS.find(
+    (entry) =>
+      normalizeBengaliScript(entry.bn) === normalizedOriginal ||
+      entry.en.toLowerCase() === original.toLowerCase()
+  );
+  if (exactMatch) {
+    return exactMatch[lang];
+  }
+
+  const hasBn = /[\u0980-\u09FF]/.test(normalizedOriginal);
+  const hasLatin = /[A-Za-z]/.test(normalizedOriginal);
+
+  if (lang === 'en') {
+    if (!hasBn) return toEnglishDigits(original);
+    let out = normalizedOriginal;
+    for (const [src, dst] of BN_TO_EN_PHRASES) {
+      const nSrc = normalizeBengaliScript(src);
+      const pattern = new RegExp(`(^|[\\s\\p{P}])${escapeRegExp(nSrc)}(?=$|[\\s\\p{P}])`, 'gu');
+      out = out.replace(pattern, (_m, lead: string) => `${lead}${dst}`);
+    }
+    return toEnglishDigits(out).replace(/\s{2,}/g, ' ').trim();
+  }
+
+  // lang === 'bn'
+  if (hasBn || !hasLatin) return original;
+  // Do not alter standalone URLs, emails, or pure company brand name
+  if (/^(https?:\/\/|mailto:|tel:)/i.test(original) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(original)) {
+    return original;
+  }
+  if (/^(amader market|at technology ltd)$/i.test(original)) {
+    return original;
+  }
+
+  let out = original;
+  for (const [src, dst] of EN_TO_BN_PHRASES) {
+    const pattern = new RegExp(`\\b${escapeRegExp(src)}\\b`, 'gi');
+    out = out.replace(pattern, dst);
+  }
+  return toBengaliDigits(out).replace(/\s{2,}/g, ' ').trim();
+}
+
+export function resolveNoticeText(settings: SiteSettings, lang: LangCode): string {
+  if (lang === 'en') {
+    if (settings.noticeTextEn?.trim()) return settings.noticeTextEn.trim();
+    return translateDynamicMarketplaceText(settings.noticeText || '', 'en');
+  }
+  const bnText = (settings.noticeText || '').trim();
+  if (!bnText) return '';
+  return translateDynamicMarketplaceText(bnText, 'bn');
+}
+
+export function resolveTopSloganText(settings: SiteSettings, lang: LangCode): string {
+  if (lang === 'en') {
+    if (settings.topSloganTextEn?.trim()) return settings.topSloganTextEn.trim();
+    return translateDynamicMarketplaceText(settings.topSloganText || 'WORLD BEST SELL', 'en');
+  }
+  const raw = (settings.topSloganText || 'WORLD BEST SELL').trim();
+  return translateDynamicMarketplaceText(raw, 'bn');
+}
+
+export function resolveCampaign11Title(settings: SiteSettings, lang: LangCode): string {
+  if (lang === 'en') {
+    if (settings.campaign11TitleEn?.trim()) return settings.campaign11TitleEn.trim();
+    const raw = (settings.campaign11Title || '').trim();
+    if (!raw || raw.includes('১১.১১')) return '11.11 Mega Campaign';
+    return translateDynamicMarketplaceText(raw, 'en');
+  }
+  const raw = (settings.campaign11Title || '').trim();
+  if (!raw || raw === '১১.১১ মেগা ক্যাম্পেইন (11.11 Sale)') return '১১.১১ মেগা ক্যাম্পেইন';
+  return translateDynamicMarketplaceText(raw, 'bn');
+}
+
+export function resolveFooterSubtitle(settings: SiteSettings, lang: LangCode): string {
+  if (lang === 'en') {
+    if (settings.footerSubtitleEn?.trim()) return settings.footerSubtitleEn.trim();
+    const raw = (settings.footerSubtitle || 'At Technology Ltd').trim();
+    return translateDynamicMarketplaceText(raw, 'en');
+  }
+  const raw = (settings.footerSubtitle || 'বাংলাদেশের বিশ্বস্ত অনলাইন মার্কেটপ্লেস').trim();
+  return translateDynamicMarketplaceText(raw, 'bn');
+}
+
+export function resolveFooterDesc(settings: SiteSettings, lang: LangCode): string {
+  if (lang === 'en') {
+    if (settings.footerDescEn?.trim()) return settings.footerDescEn.trim();
+    return translateDynamicMarketplaceText(settings.footerDesc || '', 'en');
+  }
+  return translateDynamicMarketplaceText(settings.footerDesc || '', 'bn');
+}
+
+export function resolveDigitalLoginWarning(settings: SiteSettings, lang: LangCode): string {
+  if (lang === 'en') {
+    if (settings.digitalLoginWarningEn?.trim()) return settings.digitalLoginWarningEn.trim();
+    return translateDynamicMarketplaceText(
+      settings.digitalLoginWarning || 'ডিজিটাল প্রোডাক্ট কিনতে অনুগ্রহ করে লগইন করুন।',
+      'en'
+    );
+  }
+  return translateDynamicMarketplaceText(
+    settings.digitalLoginWarning || 'ডিজিটাল প্রোডাক্ট কিনতে অনুগ্রহ করে লগইন করুন।',
+    'bn'
+  );
+}
+
+const CATEGORY_MAP: Array<{ keys: string[]; bn: string; en: string }> = [
+  { keys: ['বাসা', 'home', 'house'], bn: 'বাসা', en: 'Home & Living' },
+  { keys: ['দোকান', 'shop', 'store'], bn: 'দোকান', en: 'Shop' },
+  { keys: ['গাড়ি', 'গাড়ি', 'car', 'vehicle', 'vehicles'], bn: 'গাড়ি', en: 'Vehicles' },
+  { keys: ['ইলেকট্রনিক্স', 'electronics', 'electronic'], bn: 'ইলেকট্রনিক্স', en: 'Electronics' },
+  { keys: ['জমি', 'land', 'property'], bn: 'জমি', en: 'Land & Property' },
+  { keys: ['ফার্নিচার', 'furniture'], bn: 'ফার্নিচার', en: 'Furniture' },
+  { keys: ['টেলিকম ও সিম', 'টেলিকম', 'telecom', 'telecom & sim'], bn: 'টেলিকম ও সিম', en: 'Telecom & SIM' },
+  { keys: ['অন্যান্য', 'others', 'other'], bn: 'অন্যান্য', en: 'Others' },
+  { keys: ['বস্ত্র বিতান', 'পোশাক', 'ফ্যাশন', 'clothing', 'fashion', 'apparel'], bn: 'বস্ত্র বিতান', en: 'Clothing & Apparel' },
+  { keys: ['ডিজিটাল', 'digital'], bn: 'ডিজিটাল', en: 'Digital' },
+  { keys: ['খাবার', 'ফুড', 'food', 'grocery'], bn: 'খাবার ও গ্রোসারি', en: 'Food & Grocery' },
+  { keys: ['কসমেটিকস', 'সৌন্দর্য', 'beauty', 'cosmetics'], bn: 'কসমেটিকস ও বিউটি', en: 'Beauty & Cosmetics' },
+  { keys: ['বই', 'books', 'book'], bn: 'বই ও স্টেশনারি', en: 'Books & Stationery' },
+  { keys: ['খেলাধুলা', 'sports'], bn: 'খেলাধুলা', en: 'Sports' },
+  { keys: ['ওয়াইফাই বাজার কার্ড', 'ওয়াইফাই বাজার কার্ড', 'wi-fi bazar card', 'wifi bazar card', 'wifi card'], bn: 'Wi-Fi Bazar Card', en: 'Wi-Fi Bazar Card' },
+];
+
+export function getCategoryLabel(cat?: string | null, lang: LangCode = 'bn'): string {
+  const raw = (cat || '').trim();
+  if (!raw) return '';
+  const norm = normalizeBengaliScript(raw).toLowerCase();
+  const matched = CATEGORY_MAP.find((item) =>
+    item.keys.some((k) => normalizeBengaliScript(k).toLowerCase() === norm)
+  );
+  if (matched) return matched[lang];
+  const telecom = getTelecomCategoryLabel(raw, lang);
+  if (telecom !== raw) return telecom;
+  return translateDynamicMarketplaceText(raw, lang);
+}
+
+const LOCATION_MAP: Array<{ keys: string[]; bn: string; en: string }> = [
+  { keys: ['সারা বাংলাদেশ', 'all bangladesh', 'nationwide'], bn: 'সারা বাংলাদেশ', en: 'All Bangladesh' },
+  { keys: ['ঢাকা', 'dhaka'], bn: 'ঢাকা', en: 'Dhaka' },
+  { keys: ['চট্টগ্রাম', 'chattogram', 'chittagong'], bn: 'চট্টগ্রাম', en: 'Chattogram' },
+  { keys: ['সিলেট', 'sylhet'], bn: 'সিলেট', en: 'Sylhet' },
+  { keys: ['রাজশাহী', 'rajshahi'], bn: 'রাজশাহী', en: 'Rajshahi' },
+  { keys: ['খুলনা', 'khulna'], bn: 'খুলনা', en: 'Khulna' },
+  { keys: ['বরিশাল', 'barishal', 'barisal'], bn: 'বরিশাল', en: 'Barishal' },
+  { keys: ['রংপুর', 'rangpur'], bn: 'রংপুর', en: 'Rangpur' },
+  { keys: ['ময়মনসিংহ', 'ময়মনসিংহ', 'mymensingh'], bn: 'ময়মনসিংহ', en: 'Mymensingh' },
+  { keys: ['গাজীপুর', 'gazipur'], bn: 'গাজীপুর', en: 'Gazipur' },
+  { keys: ['নারায়ণগঞ্জ', 'নারায়ণগঞ্জ', 'narayanganj'], bn: 'নারায়ণগঞ্জ', en: 'Narayanganj' },
+  { keys: ['কুমিল্লা', 'cumilla', 'comilla'], bn: 'কুমিল্লা', en: 'Cumilla' },
+];
+
+export function getLocationLabel(loc?: string | null, lang: LangCode = 'bn'): string {
+  const raw = (loc || '').trim();
+  if (!raw) return lang === 'bn' ? 'সারা বাংলাদেশ' : 'All Bangladesh';
+  const norm = normalizeBengaliScript(raw).toLowerCase();
+  const matched = LOCATION_MAP.find((item) =>
+    item.keys.some((k) => normalizeBengaliScript(k).toLowerCase() === norm)
+  );
+  if (matched) return matched[lang];
+  return translateDynamicMarketplaceText(raw, lang);
+}
+
+export function getOrderStatusLabel(status?: string | null, lang: LangCode = 'bn'): string {
+  const s = (status || 'Pending').trim().toLowerCase();
+  const map: Record<string, { bn: string; en: string }> = {
+    all: { bn: 'সকল', en: 'All' },
+    pending: { bn: 'পেন্ডিং', en: 'Pending' },
+    confirmed: { bn: 'কনফার্মড', en: 'Confirmed' },
+    shipped: { bn: 'শিপড', en: 'Shipped' },
+    delivered: { bn: 'ডেলিভারি সম্পন্ন', en: 'Delivered' },
+    cancelled: { bn: 'বাতিল', en: 'Cancelled' },
+    approved: { bn: 'অ্যাপ্রুভড', en: 'Approved' },
+    rejected: { bn: 'বাতিল / রিজেক্ট', en: 'Rejected' },
+  };
+  return map[s] ? map[s][lang] : status || '';
+}
+
+export function getPostStatusLabel(status?: string | null, lang: LangCode = 'bn'): string {
+  const s = (status || 'pending').trim().toLowerCase();
+  const map: Record<string, { bn: string; en: string }> = {
+    approved: { bn: 'পাবলিশড', en: 'Approved' },
+    pending: { bn: 'পেন্ডিং', en: 'Pending' },
+    rejected: { bn: 'রিজেক্টেড', en: 'Rejected' },
+  };
+  return map[s] ? map[s][lang] : status || '';
+}
+
+export function getWithdrawalStatusLabel(status?: string | null, lang: LangCode = 'bn'): string {
+  const s = (status || 'Pending').trim().toLowerCase();
+  const map: Record<string, { bn: string; en: string }> = {
+    pending: { bn: 'পেন্ডিং', en: 'Pending' },
+    sent: { bn: 'টাকা পাঠানো হয়েছে', en: 'Sent' },
+    paid: { bn: 'পরিশোধিত', en: 'Paid' },
+    rejected: { bn: 'বাতিল', en: 'Rejected' },
+    disputed: { bn: 'অভিযোগকৃত', en: 'Disputed' },
+  };
+  return map[s] ? map[s][lang] : status || '';
+}
+
+export function getPaymentMethodLabel(method?: string | null, lang: LangCode = 'bn'): string {
+  const m = (method || 'COD').trim().toLowerCase();
+  if (m === 'cod') return lang === 'bn' ? 'ক্যাশ অন ডেলিভারি' : 'COD';
+  if (m === 'advance') return lang === 'bn' ? 'অগ্রিম পেমেন্ট' : 'Advance';
+  return method || '';
+}
+
+export function getPaymentProviderLabel(provider?: string | null, lang: LangCode = 'bn'): string {
+  const p = (provider || '').trim().toLowerCase();
+  if (p === 'bkash') return lang === 'bn' ? 'বিকাশ' : 'bKash';
+  if (p === 'nagad') return lang === 'bn' ? 'নগদ' : 'Nagad';
+  if (p === 'rocket') return lang === 'bn' ? 'রকেট' : 'Rocket';
+  return provider || '';
+}
+
+export function getPaymentAccountTypeLabel(accType?: string | null, lang: LangCode = 'bn'): string {
+  const t = (accType || 'Personal').trim().toLowerCase();
+  if (t === 'personal') return lang === 'bn' ? 'পার্সোনাল' : 'Personal';
+  if (t === 'agent') return lang === 'bn' ? 'এজেন্ট' : 'Agent';
+  if (t === 'merchant') return lang === 'bn' ? 'মার্চেন্ট' : 'Merchant';
+  return accType || '';
+}
+
+export function getProductTypeLabel(pType?: string | null, lang: LangCode = 'bn'): string {
+  const t = (pType || 'physical').trim().toLowerCase();
+  const map: Record<string, { bn: string; en: string }> = {
+    physical: { bn: 'ফিজিক্যাল পণ্য (স্ট্যান্ডার্ড)', en: 'Physical Product (Standard)' },
+    clothing_size: { bn: 'পোশাক ও ফ্যাশন (সাইজ: S, M, L, XL...)', en: 'Clothing & Fashion (Sizes: S, M, L, XL...)' },
+    liquid_weight: { bn: 'তরল ও ওজনভিত্তিক (গ্রাম, কেজি, লিটার)', en: 'Liquid & Weight (Gram, KG, Liter)' },
+    digital: { bn: 'ডিজিটাল পণ্য (অটো ডেলিভারি / সাবস্ক্রিপশন)', en: 'Digital Product (Instant / Subscription)' },
+    vip_sim: { bn: 'ভিআইপি সিম / গোল্ডেন নাম্বার', en: 'VIP SIM / Golden Number' },
+    telecom: { bn: 'টেলিকম / ড্রাইভ প্যাক (অপারেটর ও মেয়াদ)', en: 'Telecom / Drive Pack (Operator & Validity)' },
+    data_package: { bn: 'টেলিকম ডাটা প্যাকেজ', en: 'Telecom Data Package' },
+    wifi_bazar_card: { bn: 'Wi-Fi Bazar Card (অটো কার্ড কোড)', en: 'Wi-Fi Bazar Card (Auto Card Code)' },
+  };
+  return map[t] ? map[t][lang] : pType || '';
+}
+
+export function getAdminActionTypeLabel(actionType?: string | null, lang: LangCode = 'bn'): string {
+  const t = (actionType || '').trim().toLowerCase();
+  const map: Record<string, { bn: string; en: string }> = {
+    delete_product: { bn: 'পণ্য ডিলিট', en: 'Delete Product' },
+    edit_product: { bn: 'পণ্য এডিট', en: 'Edit Product' },
+    delete_order: { bn: 'অর্ডার ডিলিট', en: 'Delete Order' },
+    delete_review: { bn: 'রিভিউ ডিলিট', en: 'Delete Review' },
+    delete_user: { bn: 'ইউজার ডিলিট', en: 'Delete User' },
+  };
+  return map[t] ? map[t][lang] : actionType || '';
+}
+
+export function getVariationDisplayLabel(label?: string | null, lang: LangCode = 'bn'): string {
+  const raw = (label || '').trim();
+  if (!raw) return '';
+  const n = normalizeBengaliScript(raw);
+  if (lang === 'en') {
+    let out = n
+      .replace(/ফ্রি\s*সাইজ/gi, 'Free Size')
+      .replace(/অপশন/gi, 'Option')
+      .replace(/কেজি/gi, 'KG')
+      .replace(/গ্রাম/gi, 'g')
+      .replace(/লিটার/gi, 'Liter')
+      .replace(/মিলি/gi, 'ml')
+      .replace(/পিস/gi, 'Pcs')
+      .replace(/বোতল/gi, 'Bottle')
+      .replace(/দিন/gi, 'Days')
+      .replace(/মাস/gi, 'Months');
+    return toEnglishDigits(out).replace(/\s{2,}/g, ' ').trim();
+  }
+  // lang === 'bn'
+  if (/[\u0980-\u09FF]/.test(n)) return raw;
+  // Standard sizes (S, M, L, XL, XXL, 3XL, numeric shoe/waist sizes) stay crisp in English/digits
+  if (/^(XS|S|M|L|XL|XXL|2XL|3XL|4XL|\d{2})$/i.test(raw)) return raw;
+  let out = raw
+    .replace(/\bFree Size\b/gi, 'ফ্রি সাইজ')
+    .replace(/\bOption\b/gi, 'অপশন')
+    .replace(/\bKG\b/gi, 'কেজি')
+    .replace(/\bGram\b|\bgm\b|(?<=\d|\s)g\b/gi, 'গ্রাম')
+    .replace(/\bLiters?\b/gi, 'লিটার')
+    .replace(/\bML\b/gi, 'মিলি')
+    .replace(/\bPcs\b/gi, 'পিস')
+    .replace(/\bBottles?\b/gi, 'বোতল')
+    .replace(/\bDays?\b/gi, 'দিন')
+    .replace(/\bMonths?\b/gi, 'মাস');
+  return toBengaliDigits(out).replace(/\s{2,}/g, ' ').trim();
+}
+
 
 

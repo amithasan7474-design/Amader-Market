@@ -7,6 +7,7 @@ import {
   Clock,
   Copy,
   Database,
+  FileCode2,
   Loader2,
   LogOut,
   MessageCircle,
@@ -21,9 +22,12 @@ import {
   Upload,
   Users,
   Wallet,
+  Wifi,
+  Lock,
 } from 'lucide-react';
 import { auth, db, push, ref, update, updatePassword } from '../services/firebase';
 import type {
+  AppNotification,
   ControlTab,
   HouseItem,
   LangCode,
@@ -33,7 +37,19 @@ import type {
   UserProfile,
   UserRole,
 } from '../types/marketplace';
-import { formatBDT, formatDateShort, getSafeImage, isMainSuperAdminAccount } from '../utils/i18n';
+import {
+  formatBDT,
+  formatDateShort,
+  getOrderStatusLabel,
+  getPaymentAccountTypeLabel,
+  getPaymentMethodLabel,
+  getPaymentProviderLabel,
+  getSafeImage,
+  getVariationDisplayLabel,
+  isMainSuperAdminAccount,
+} from '../utils/i18n';
+import { orderContainsWifiCard } from '../services/wifiCardService';
+import { downloadSingleIndexHtml } from '../utils/singleFileDownload';
 import { uploadImageFile } from '../utils/imageUpload';
 import { RoleAvatar, RoleBadge } from './RoleBadge';
 import { useConfirm } from './ConfirmProvider';
@@ -43,10 +59,12 @@ interface OrdersViewProps {
   orders: OrderItem[];
   houses: HouseItem[];
   siteSettings?: SiteSettings;
+  notifications?: AppNotification[];
   currentUserUid?: string | null;
   lang: LangCode;
   onOpenProduct: (h: HouseItem) => void;
   onGoLogin: () => void;
+  onMarkNotificationRead?: (notifId: string) => void;
   onNotify?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -54,13 +72,17 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   orders,
   houses,
   siteSettings,
+  notifications = [],
   currentUserUid,
   lang,
   onOpenProduct,
   onGoLogin,
+  onMarkNotificationRead,
   onNotify,
 }) => {
   const [selectedOrder, setSelectedOrder] = useState<OrderItem | null>(null);
+  const [orderTab, setOrderTab] = useState<'all' | 'wifi_card'>('all');
+  const [copiedCodeKey, setCopiedCodeKey] = useState<string>('');
 
   if (!currentUserUid) {
     return (
@@ -83,10 +105,60 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   }
 
   const myOrders = orders.filter((o) => o.userId === currentUserUid);
+  const wifiCardOrders = myOrders.filter((o) => orderContainsWifiCard(o, houses));
+  const visibleOrders = orderTab === 'wifi_card' ? wifiCardOrders : myOrders;
+
+  const copyCardCode = async (codeText: string, keyId: string, label?: string) => {
+    try {
+      await navigator.clipboard.writeText(codeText);
+      setCopiedCodeKey(keyId);
+      setTimeout(() => setCopiedCodeKey((prev) => (prev === keyId ? '' : prev)), 2000);
+      onNotify?.(
+        label || (lang === 'bn' ? 'কার্ড কোড কপি হয়েছে!' : 'Card code copied!'),
+        'success'
+      );
+    } catch {
+      onNotify?.(lang === 'bn' ? 'কপি করা যায়নি।' : 'Copy failed.', 'error');
+    }
+  };
+
+  const unreadCardNotifs = notifications.filter((n) => !n.read);
 
   return (
     <div className="max-w-5xl mx-auto px-3.5 sm:px-6 py-5 space-y-5">
-      <div className="flex items-center justify-between">
+      {unreadCardNotifs.length > 0 && (
+        <div className="space-y-2">
+          {unreadCardNotifs.slice(0, 3).map((n) => (
+            <div
+              key={n.id}
+              className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-300 dark:border-cyan-800 text-xs"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Bell className="w-4 h-4 text-cyan-700 dark:text-cyan-300 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="font-bold text-cyan-950 dark:text-cyan-100">
+                    {lang === 'bn' ? n.titleBn : n.titleEn}
+                  </div>
+                  <div className="text-cyan-900/80 dark:text-cyan-200/80 mt-0.5">
+                    {lang === 'bn' ? n.messageBn : n.messageEn}
+                  </div>
+                </div>
+              </div>
+              {onMarkNotificationRead && (
+                <button
+                  type="button"
+                  onClick={() => onMarkNotificationRead(n.id)}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#071312] border border-cyan-200 dark:border-cyan-800 text-[11px] font-bold shrink-0"
+                >
+                  {lang === 'bn' ? 'বুঝেছি' : 'Dismiss'}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-xl sm:text-2xl font-bold">
             {lang === 'bn' ? 'আমার অর্ডার ও কেনাকাটা' : 'My Orders & Purchases'}
@@ -95,15 +167,49 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
             {myOrders.length} {lang === 'bn' ? 'টি অর্ডার' : 'orders'}
           </p>
         </div>
+
+        {wifiCardOrders.length > 0 && (
+          <div className="inline-flex rounded-xl bg-slate-100 dark:bg-[#071312] p-1 border border-slate-200 dark:border-emerald-900">
+            <button
+              type="button"
+              onClick={() => setOrderTab('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                orderTab === 'all'
+                  ? 'bg-white dark:bg-emerald-950 text-emerald-800 dark:text-amber-300 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {lang === 'bn' ? `সব অর্ডার (${myOrders.length})` : `All (${myOrders.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setOrderTab('wifi_card')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                orderTab === 'wifi_card'
+                  ? 'bg-cyan-700 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              <Wifi className="w-3.5 h-3.5" />
+              <span>Wi-Fi Bazar Card ({wifiCardOrders.length})</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {myOrders.length === 0 ? (
+      {visibleOrders.length === 0 ? (
         <div className="rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 p-10 text-center text-sm text-slate-500">
-          {lang === 'bn' ? 'আপনি এখনো কোনো অর্ডার করেননি।' : 'You have no orders yet.'}
+          {orderTab === 'wifi_card'
+            ? lang === 'bn'
+              ? 'এখনো কোনো Wi-Fi Bazar Card কেনা হয়নি।'
+              : 'No Wi-Fi Bazar Card purchases yet.'
+            : lang === 'bn'
+            ? 'আপনি এখনো কোনো অর্ডার করেননি।'
+            : 'You have no orders yet.'}
         </div>
       ) : (
         <div className="space-y-3">
-          {myOrders.map((o) => {
+          {visibleOrders.map((o) => {
             const product = o.houseId ? houses.find((h) => h.id === o.houseId) : undefined;
             const img =
               o.selectedVariation?.image ||
@@ -112,28 +218,51 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
             const title =
               o.productTitle ||
               product?.data?.title ||
-              (o.isCart ? `${o.cartItems?.length || 0} Cart Items` : 'Order');
+              (o.isCart
+                ? lang === 'bn'
+                  ? `${o.cartItems?.length || 0}টি কার্ট পণ্য`
+                  : `${o.cartItems?.length || 0} Cart Items`
+                : lang === 'bn'
+                ? 'অর্ডার'
+                : 'Order');
             const isDelivered = o.status === 'Delivered';
+            const isWifiOrder = orderContainsWifiCard(o, houses);
+            const unlockedCodes =
+              isWifiOrder && o.paymentVerified && Array.isArray(o.assignedCardCodes)
+                ? o.assignedCardCodes
+                : [];
+            const cardValidity = o.cardValidity || product?.data?.offerValidity;
+            const cardDataDetails = o.wifiCardDataDetails || product?.data?.wifiCardDataDetails;
 
             return (
               <div
                 key={o.orderId}
-                className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-4 space-y-2.5"
+                className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5 min-w-0 flex-1">
                     <div className="w-14 h-14 rounded-xl bg-slate-100 dark:bg-[#071312] overflow-hidden shrink-0 flex items-center justify-center">
                       {img ? (
                         <img src={img} alt={title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                      ) : isWifiOrder ? (
+                        <Wifi className="w-6 h-6 text-cyan-600" />
                       ) : (
                         <Package className="w-6 h-6 text-slate-400" />
                       )}
                     </div>
                     <div className="min-w-0">
-                      <div className="font-semibold text-sm truncate">{title}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-sm truncate">{title}</span>
+                        {isWifiOrder && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-100 dark:bg-cyan-950/70 text-cyan-800 dark:text-cyan-300 text-[10px] font-bold">
+                            <Wifi className="w-3 h-3" />
+                            <span>Wi-Fi Bazar Card</span>
+                          </span>
+                        )}
+                      </div>
                       {o.selectedVariation?.label && (
                         <div className="text-[11px] font-bold text-emerald-700 dark:text-amber-300 mt-0.5">
-                          {o.selectedVariation.label} · ×{o.quantity || 1}
+                          {getVariationDisplayLabel(o.selectedVariation.label, lang)} · ×{o.quantity || 1}
                         </div>
                       )}
                       <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -146,10 +275,32 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                               : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
                           }`}
                         >
-                          {isDelivered ? (lang === 'bn' ? 'ডেলিভারি সম্পন্ন ✅' : 'Delivered ✅') : o.status}
+                          {isWifiOrder
+                            ? isDelivered
+                              ? lang === 'bn'
+                                ? 'অ্যাপ্রুভড ✅'
+                                : 'Approved ✅'
+                              : o.status === 'Cancelled' || o.cardDeliveryStatus === 'rejected'
+                              ? lang === 'bn'
+                                ? 'রিজেক্টেড ❌'
+                                : 'Rejected ❌'
+                              : lang === 'bn'
+                              ? 'অ্যাপ্রুভাল অপেক্ষমান'
+                              : 'Pending Approval'
+                            : isDelivered
+                            ? lang === 'bn'
+                              ? 'ডেলিভারি সম্পন্ন ✅'
+                              : 'Delivered ✅'
+                            : getOrderStatusLabel(o.status, lang)}
                         </span>
                         <span>·</span>
-                        <span>{o.paymentMethod}</span>
+                        <span>{getPaymentMethodLabel(o.paymentMethod, lang)}</span>
+                        {o.trxId && (
+                          <>
+                            <span>·</span>
+                            <span className="font-mono-num">TrxID: {o.trxId}</span>
+                          </>
+                        )}
                         <span>·</span>
                         <span>{formatDateShort(o.createdAt, lang)}</span>
                       </div>
@@ -180,7 +331,139 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                   </div>
                 </div>
 
-                {(o.offerTargetNumber || isDelivered) && (
+                {/* Wi-Fi Bazar Card Automatic Code Delivery Panel */}
+                {isWifiOrder && (
+                  <div className="space-y-2">
+                    {(cardValidity || cardDataDetails) && (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        {cardValidity && (
+                          <span className="px-2.5 py-0.5 rounded-md bg-emerald-100/80 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 font-semibold">
+                            {lang === 'bn' ? 'মেয়াদ:' : 'Validity:'} {cardValidity}
+                          </span>
+                        )}
+                        {cardDataDetails && (
+                          <span className="px-2.5 py-0.5 rounded-md bg-indigo-100/80 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-300 font-semibold">
+                            {lang === 'bn' ? 'প্যাকেজ:' : 'Package:'} {cardDataDetails}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {unlockedCodes.length > 0 ? (
+                      <div className="p-3.5 rounded-xl bg-cyan-50/90 dark:bg-cyan-950/35 border border-cyan-300 dark:border-cyan-800 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-900 dark:text-cyan-200">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                            <span>
+                              {lang === 'bn'
+                                ? `পেমেন্ট যাচাই সম্পন্ন! আপনার কার্ড কোড (${unlockedCodes.length}টি)`
+                                : `Payment Verified! Your Card Code(s) (${unlockedCodes.length})`}
+                            </span>
+                          </div>
+                          {unlockedCodes.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                copyCardCode(
+                                  unlockedCodes.join('\n'),
+                                  `${o.orderId}-all`,
+                                  lang === 'bn' ? 'সবগুলো কার্ড কোড কপি হয়েছে!' : 'All card codes copied!'
+                                )
+                              }
+                              className="px-3 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-800 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                            >
+                              {copiedCodeKey === `${o.orderId}-all` ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {copiedCodeKey === `${o.orderId}-all`
+                                  ? lang === 'bn'
+                                    ? 'কপি হয়েছে'
+                                    : 'Copied'
+                                  : lang === 'bn'
+                                  ? 'সব কোড কপি'
+                                  : 'Copy All'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {unlockedCodes.map((code, idx) => {
+                            const kId = `${o.orderId}-${idx}`;
+                            const isCopied = copiedCodeKey === kId;
+                            return (
+                              <div
+                                key={kId}
+                                className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white dark:bg-[#071312] border border-cyan-200 dark:border-cyan-800 shadow-2xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                                    {lang === 'bn' ? `কার্ড কোড #${idx + 1}` : `Card Code #${idx + 1}`}
+                                  </div>
+                                  <div className="font-mono-num font-bold text-sm sm:text-base tracking-wider text-slate-900 dark:text-amber-300 break-all select-all">
+                                    {code}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => copyCardCode(code, kId)}
+                                  className="min-h-[36px] px-3 rounded-lg bg-emerald-800 hover:bg-emerald-900 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 text-xs font-bold inline-flex items-center gap-1 shrink-0 transition-colors"
+                                >
+                                  {isCopied ? (
+                                    <Check className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>
+                                    {isCopied
+                                      ? lang === 'bn'
+                                        ? 'কপি হয়েছে'
+                                        : 'Copied'
+                                      : lang === 'bn'
+                                      ? 'কপি'
+                                      : 'Copy'}
+                                  </span>
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : o.status === 'Cancelled' || o.cardDeliveryStatus === 'rejected' ? (
+                      <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>
+                          {lang === 'bn'
+                            ? 'এই Wi-Fi কার্ড অর্ডারটি রিজেক্ট করা হয়েছে।'
+                            : 'This Wi-Fi card order was rejected.'}
+                        </span>
+                      </div>
+                    ) : o.cardDeliveryStatus === 'out_of_stock' ? (
+                      <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>
+                          {lang === 'bn'
+                            ? 'স্টক সাময়িকভাবে শেষ হয়ে গেছে — অ্যাডমিন/সেলার নতুন কোড দিলেই অটো-ডেলিভারি হয়ে যাবে।'
+                            : 'Temporarily awaiting restock — seller/admin has been notified and will auto-deliver your code shortly.'}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-900/50 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                        <Lock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <span>
+                          {lang === 'bn'
+                            ? 'অপেক্ষমাণ: পেমেন্ট যাচাইয়ের পর অটোমেটিক আপনার কার্ড কোড এখানে আনলক হবে ও কপি বাটন চালু হবে।'
+                            : 'Pending Payment Verification: Your card code stays locked until verified, then unlocks automatically here.'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {(o.offerTargetNumber || isDelivered) && !isWifiOrder && (
                   <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-900/60 text-xs">
                     {o.offerTargetNumber && (
                       <div className="font-mono-num font-bold text-sky-800 dark:text-sky-300">
@@ -284,6 +567,17 @@ export const AccountView: React.FC<AccountViewProps> = ({
   const [storePaySender, setStorePaySender] = useState('');
   const [uploadingPic, setUploadingPic] = useState<'profile' | 'store' | null>(null);
   const [copiedStoreNum, setCopiedStoreNum] = useState(false);
+  const [downloadingHtml, setDownloadingHtml] = useState(false);
+
+  const handleDownloadSingleHtml = async () => {
+    if (!isMainSuperAdminAccount(userEmail) || downloadingHtml) return;
+    setDownloadingHtml(true);
+    try {
+      await downloadSingleIndexHtml(lang, onNotify, userEmail);
+    } finally {
+      setDownloadingHtml(false);
+    }
+  };
 
   const handleAccountImgUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -345,7 +639,14 @@ export const AccountView: React.FC<AccountViewProps> = ({
       setNewPass('');
       onNotify(lang === 'bn' ? 'পাসওয়ার্ড পরিবর্তন সফল!' : 'Password changed!', 'success');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to update password', 'error');
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+          ? 'পাসওয়ার্ড আপডেট ব্যর্থ হয়েছে।'
+          : 'Failed to update password',
+        'error'
+      );
     }
   };
 
@@ -729,6 +1030,18 @@ export const AccountView: React.FC<AccountViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => downloadSingleIndexHtml(lang, onNotify)}
+            className="min-h-[40px] px-4 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+          >
+            <FileCode2 className="w-3.5 h-3.5" />
+            <span>
+              {lang === 'bn'
+                ? 'সব ফাইল একসাথে index.html ডাউনলোড'
+                : 'Download Bundled index.html'}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={onClearCache}
             className="min-h-[40px] px-4 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold inline-flex items-center gap-1.5"
           >
@@ -833,7 +1146,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
               {storeLogo && (
                 <img
                   src={storeLogo}
-                  alt="Store Logo"
+                  alt={lang === 'bn' ? 'স্টোর লোগো' : 'Store Logo'}
                   referrerPolicy="no-referrer"
                   className="w-10 h-10 rounded-xl object-cover border border-slate-200 dark:border-emerald-900 shrink-0"
                 />
@@ -915,7 +1228,9 @@ export const AccountView: React.FC<AccountViewProps> = ({
                     </div>
                     <div className="text-[11px] opacity-90">
                       {lang === 'bn' ? 'স্টোর:' : 'Store:'} <strong>{pendingStoreReq.storeName}</strong>
-                      {pendingStoreReq.method ? ` · ${pendingStoreReq.method}` : ''}
+                      {pendingStoreReq.method
+                        ? ` · ${getPaymentProviderLabel(pendingStoreReq.method, lang)}`
+                        : ''}
                       {pendingStoreReq.trxId ? ` · TrxID: ${pendingStoreReq.trxId}` : ''}
                     </div>
                   </div>
@@ -960,7 +1275,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
                                 : 'bg-white dark:bg-[#071312] border-slate-200 dark:border-emerald-900'
                             }`}
                           >
-                            {prov}
+                            {getPaymentProviderLabel(prov, lang)}
                           </button>
                         ))}
                       </div>
@@ -969,7 +1284,9 @@ export const AccountView: React.FC<AccountViewProps> = ({
                         <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-white dark:bg-[#071312] border border-amber-200 dark:border-emerald-900">
                           <div className="min-w-0">
                             <div className="text-[11px] text-slate-500">
-                              {lang === 'bn' ? 'মেইন সুপার এডমিন' : 'Main Admin'} · {storePayMethod} ({activeStorePayType})
+                              {lang === 'bn' ? 'মেইন সুপার এডমিন' : 'Main Admin'} ·{' '}
+                              {getPaymentProviderLabel(storePayMethod, lang)} (
+                              {getPaymentAccountTypeLabel(activeStorePayType, lang)})
                             </div>
                             <div className="font-mono-num font-bold text-base text-emerald-800 dark:text-amber-300 tracking-wide">
                               {activeStorePayNum}
@@ -1010,8 +1327,8 @@ export const AccountView: React.FC<AccountViewProps> = ({
                       ) : (
                         <div className="text-[11px] text-amber-800/80 dark:text-amber-300/80 italic">
                           {lang === 'bn'
-                            ? `${storePayMethod} নাম্বার সেট করা নেই, অন্য পেমেন্ট মেথড বেছে নিন।`
-                            : `${storePayMethod} number not set.`}
+                            ? `${getPaymentProviderLabel(storePayMethod, lang)} নাম্বার সেট করা নেই, অন্য পেমেন্ট মেথড বেছে নিন।`
+                            : `${getPaymentProviderLabel(storePayMethod, lang)} number not set.`}
                         </div>
                       )}
                     </div>
@@ -1108,6 +1425,49 @@ export const AccountView: React.FC<AccountViewProps> = ({
                 </button>
               </div>
             )}
+          </div>
+        )}
+
+        {isMainSA && (
+          <div className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-5 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-display font-bold text-base flex items-center gap-2">
+                  <FileCode2 className="w-4 h-4 text-emerald-700 dark:text-amber-400" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'সম্পূর্ণ সাইট index.html ফাইল'
+                      : 'All-in-One Standalone index.html'}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {lang === 'bn'
+                    ? 'সব ফাইল, ডিজাইন ও ফাংশন একসাথে একটি সম্পূর্ণ index.html ফাইল হিসেবে ডাউনলোড করুন।'
+                    : 'Download the entire app bundled into one standalone index.html file.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={downloadingHtml}
+              onClick={handleDownloadSingleHtml}
+              className="w-full min-h-[42px] rounded-xl bg-emerald-800 hover:bg-emerald-900 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+            >
+              {downloadingHtml ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileCode2 className="w-4 h-4" />
+              )}
+              <span>
+                {downloadingHtml
+                  ? lang === 'bn'
+                    ? 'তৈরি হচ্ছে...'
+                    : 'Preparing...'
+                  : lang === 'bn'
+                  ? 'সব ফাইল একসাথে index.html ডাউনলোড'
+                  : 'Download Complete index.html'}
+              </span>
+            </button>
           </div>
         )}
 

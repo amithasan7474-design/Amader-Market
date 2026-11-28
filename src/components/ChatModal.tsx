@@ -329,7 +329,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                       type="button"
                       onClick={() => copyPhone(mainSupportPhone)}
                       className="p-0.5 text-slate-400 hover:text-emerald-700"
-                      title="Copy"
+                      title={lang === 'bn' ? 'নাম্বার কপি' : 'Copy'}
                     >
                       <Copy className="w-3 h-3" />
                     </button>
@@ -351,7 +351,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                       type="button"
                       onClick={() => copyPhone(subSupportPhone)}
                       className="p-0.5 text-slate-400 hover:text-emerald-700"
-                      title="Copy"
+                      title={lang === 'bn' ? 'নাম্বার কপি' : 'Copy'}
                     >
                       <Copy className="w-3 h-3" />
                     </button>

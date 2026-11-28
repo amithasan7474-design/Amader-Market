@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Fuse from 'fuse.js';
-import { RefreshCw, Radio, SlidersHorizontal, X } from 'lucide-react';
+import { Flame, RefreshCw, Radio, SlidersHorizontal, Wifi, X } from 'lucide-react';
 import type { HouseItem, LangCode, SiteSettings, UserProfile } from '../types/marketplace';
 import {
   DEFAULT_TELECOM_CATEGORIES,
+  getCategoryLabel,
   getTelecomCategoryLabel,
+  isCampaign11Active,
   isDrivePackageCategory,
   isTelecomDriveProduct,
+  isWifiCardProduct,
   shuffleWithSeed,
   tr,
 } from '../utils/i18n';
@@ -43,8 +46,20 @@ export const ShopView: React.FC<ShopViewProps> = ({
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [showFilters, setShowFilters] = useState(false);
+  const [only11, setOnly11] = useState(false);
   const [telecomOp, setTelecomOp] = useState<string>('ALL');
   const [shuffleTick, setShuffleTick] = useState(0);
+
+  const has11Deals = useMemo(
+    () => houses.some((h) => h.data?.status === 'approved' && isCampaign11Active(h, siteSettings)),
+    [houses, siteSettings]
+  );
+  const hasWifiCards = useMemo(
+    () =>
+      siteSettings.enableWifiCardSection !== false &&
+      houses.some((h) => h.data?.status === 'approved' && isWifiCardProduct(h)),
+    [houses, siteSettings.enableWifiCardSection]
+  );
 
   const rotateSeconds = Math.max(5, Number(siteSettings.autoShuffleSeconds) || 15);
   const autoRotateEnabled = siteSettings.autoShuffleActive !== false;
@@ -89,7 +104,9 @@ export const ShopView: React.FC<ShopViewProps> = ({
     }
 
     if (selectedCategory) {
-      if (isDriveOrTelecomCat) {
+      if (selectedCategory === 'Wi-Fi Bazar Card') {
+        list = list.filter((h) => isWifiCardProduct(h));
+      } else if (isDriveOrTelecomCat) {
         list = list.filter(
           (h) =>
             h.data?.category === selectedCategory ||
@@ -112,6 +129,10 @@ export const ShopView: React.FC<ShopViewProps> = ({
       });
     }
 
+    if (only11) {
+      list = list.filter((h) => isCampaign11Active(h, siteSettings));
+    }
+
     if (minPrice) {
       list = list.filter((h) => Number(h.data?.rent || 0) >= Number(minPrice));
     }
@@ -129,6 +150,8 @@ export const ShopView: React.FC<ShopViewProps> = ({
     return list;
   }, [
     houses,
+    siteSettings,
+    only11,
     searchQuery,
     selectedCategory,
     isDriveOrTelecomCat,
@@ -145,7 +168,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-xl sm:text-2xl font-bold">
-            {selectedCategory || tr(lang, 'all_products')}
+            {selectedCategory ? getCategoryLabel(selectedCategory, lang) : tr(lang, 'all_products')}
           </h1>
           <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 font-mono-num">
             <span>
@@ -188,11 +211,45 @@ export const ShopView: React.FC<ShopViewProps> = ({
 
       {/* Category Switcher */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+        {has11Deals && (
+          <button
+            type="button"
+            onClick={() => setOnly11((v) => !v)}
+            className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+              only11
+                ? 'amader-c11-badge shadow-sm'
+                : 'amader-c11-chip'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>{lang === 'bn' ? '১১.১১ মেগা সেল' : '11.11 Sale'}</span>
+          </button>
+        )}
+        {hasWifiCards && (
+          <button
+            type="button"
+            onClick={() => {
+              setOnly11(false);
+              onSelectCategory(selectedCategory === 'Wi-Fi Bazar Card' ? '' : 'Wi-Fi Bazar Card');
+            }}
+            className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+              selectedCategory === 'Wi-Fi Bazar Card'
+                ? 'bg-cyan-700 text-white shadow-sm'
+                : 'bg-cyan-50 dark:bg-cyan-950/50 border border-cyan-200 dark:border-cyan-800 text-cyan-800 dark:text-cyan-200'
+            }`}
+          >
+            <Wifi className="w-3.5 h-3.5" />
+            <span>Wi-Fi Bazar Card</span>
+          </button>
+        )}
         <button
           type="button"
-          onClick={() => onSelectCategory('')}
+          onClick={() => {
+            setOnly11(false);
+            onSelectCategory('');
+          }}
           className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-            selectedCategory === ''
+            selectedCategory === '' && !only11
               ? 'bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950'
               : 'bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 text-slate-700 dark:text-slate-300'
           }`}
@@ -210,7 +267,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
                 : 'bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 text-slate-700 dark:text-slate-300'
             }`}
           >
-            {cat}
+            {getCategoryLabel(cat, lang)}
           </button>
         ))}
       </div>

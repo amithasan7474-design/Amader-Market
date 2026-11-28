@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  ChevronRight,
   Copy,
   Download,
   ExternalLink,
@@ -16,6 +17,8 @@ import {
   Tag,
   Trash2,
   Truck,
+  Wifi,
+  Lock,
 } from 'lucide-react';
 import { normalizeExternalUrl } from '../utils/imageUpload';
 import type {
@@ -31,21 +34,26 @@ import {
   formatBDT,
   formatDateShort,
   getAllImages,
+  getCategoryLabel,
   getDisplayOwnerName,
   getEffectivePrice,
+  getLocationLabel,
   getOriginalPrice,
   getParsedReviews,
   getStoreLogoUrl,
   getTelecomCategoryLabel,
+  getVariationDisplayLabel,
   getYouTubeEmbed,
   isCampaign11Active,
   isFlashActive,
+  isMainSuperAdminAccount,
   isTelecomDriveProduct,
+  isWifiCardProduct,
   openExternalUrl,
   shareMarketplaceUrl,
   tr,
 } from '../utils/i18n';
-import { RoleBadge } from './RoleBadge';
+import { RoleAvatar, RoleBadge } from './RoleBadge';
 
 interface ProductDetailViewProps {
   house: HouseItem;
@@ -109,7 +117,10 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   const now = Date.now();
   const effectivePrice = getEffectivePrice(house, siteSettings, selectedVarIdx, now);
   const originalPrice = getOriginalPrice(house, selectedVarIdx);
-  const oldPrice = Number(house.data.oldPrice) || (effectivePrice < originalPrice ? originalPrice : 0);
+  const oldPrice =
+    effectivePrice < originalPrice
+      ? Math.max(Number(house.data.oldPrice) || 0, originalPrice)
+      : Number(house.data.oldPrice) || 0;
 
   const sellerId = house.ownerId || house.data.ownerId || 'admin';
   const sellerUser = users.find((u) => u.uid === sellerId);
@@ -121,6 +132,35 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
     .filter((v) => Boolean(v.embed));
 
   const isDigital = house.data.productType === 'digital';
+  const isWifiCard = isWifiCardProduct(house);
+  const wifiAvailableStock = isWifiCard
+    ? Math.max(0, Number(house.data.wifiCardMeta?.availableCount ?? house.data.stock) || 0)
+    : 0;
+  const isWifiInactive = isWifiCard && house.data.wifiCardStatus === 'inactive';
+
+  const buyerDeliveredWifiOrders =
+    isWifiCard && currentUserUid
+      ? orders.filter(
+          (o) =>
+            o.userId === currentUserUid &&
+            o.paymentVerified &&
+            Array.isArray(o.assignedCardCodes) &&
+            o.assignedCardCodes.length > 0 &&
+            (o.houseId === house.id || o.cartItems?.some((c) => c.id === house.id))
+        )
+      : [];
+
+  const buyerPendingWifiOrders =
+    isWifiCard && currentUserUid
+      ? orders.filter(
+          (o) =>
+            o.userId === currentUserUid &&
+            o.status !== 'Cancelled' &&
+            !o.paymentVerified &&
+            (o.houseId === house.id || o.cartItems?.some((c) => c.id === house.id))
+        )
+      : [];
+
   const hasPurchased = Boolean(
     currentUserUid &&
       orders.some(
@@ -221,7 +261,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             ) : (
               <div className="flex flex-col items-center justify-center text-slate-400 p-8">
                 <Package className="w-14 h-14 mb-2 opacity-40" />
-                <span className="text-xs">{house.data.category}</span>
+                <span className="text-xs">{getCategoryLabel(house.data.category, lang)}</span>
               </div>
             )}
           </div>
@@ -245,10 +285,15 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                         : 'border-slate-200 dark:border-emerald-950 opacity-80 hover:opacity-100'
                     }`}
                   >
-                    <img src={src} alt={matchedVar?.label || ''} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                    <img
+                      src={src}
+                      alt={matchedVar?.label ? getVariationDisplayLabel(matchedVar.label, lang) : ''}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
                     {matchedVar?.label && (
                       <span className="absolute inset-x-0 bottom-0 bg-black/65 text-white text-[9px] font-bold px-1 py-0.5 truncate text-center">
-                        {matchedVar.label}
+                        {getVariationDisplayLabel(matchedVar.label, lang)}
                       </span>
                     )}
                   </button>
@@ -262,18 +307,24 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
         <div className="lg:col-span-6 bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-5 sm:p-6 space-y-5">
           <div>
             <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span>{house.data.category}</span>
+              <span>{getCategoryLabel(house.data.category, lang)}</span>
               {house.data.location && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>{house.data.location}</span>
+                  <span>{getLocationLabel(house.data.location, lang)}</span>
                 </>
               )}
               {(isCampaign11Active(house, siteSettings, now) || isFlashActive(house, now)) && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="text-amber-600 dark:text-amber-400 font-semibold">
-                    {isCampaign11Active(house, siteSettings, now) ? '11.11 Campaign' : 'Flash Sale'}
+                    {isCampaign11Active(house, siteSettings, now)
+                      ? lang === 'bn'
+                        ? '১১.১১ ক্যাম্পেইন'
+                        : '11.11 Campaign'
+                      : lang === 'bn'
+                      ? 'ফ্ল্যাশ সেল'
+                      : 'Flash Sale'}
                   </span>
                 </>
               )}
@@ -309,6 +360,64 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 </span>
               )}
             </div>
+
+            {isWifiCard && (
+              <div className="mt-3.5 p-3.5 rounded-xl bg-cyan-50/80 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-900 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-cyan-800 dark:text-cyan-200">
+                    <Wifi className="w-4 h-4" />
+                    <span>Wi-Fi Bazar Card</span>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-md font-bold text-[11px] ${
+                      isWifiInactive
+                        ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        : wifiAvailableStock > 0
+                        ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
+                        : 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                    }`}
+                  >
+                    {isWifiInactive
+                      ? lang === 'bn'
+                        ? 'বন্ধ (Inactive)'
+                        : 'Inactive'
+                      : wifiAvailableStock > 0
+                      ? lang === 'bn'
+                        ? `স্টকে আছে: ${wifiAvailableStock}টি কার্ড`
+                        : `Available: ${wifiAvailableStock} card(s)`
+                      : lang === 'bn'
+                      ? 'স্টক শেষ (Out of Stock)'
+                      : 'Out of Stock'}
+                  </span>
+                </div>
+
+                {(house.data.offerValidity || house.data.wifiCardDataDetails) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    {house.data.offerValidity && (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-[#071312] border border-cyan-200/70 dark:border-cyan-900/60">
+                        <span className="text-slate-500">{lang === 'bn' ? 'মেয়াদ:' : 'Validity:'}</span>{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">{house.data.offerValidity}</strong>
+                      </div>
+                    )}
+                    {house.data.wifiCardDataDetails && (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-[#071312] border border-cyan-200/70 dark:border-cyan-900/60">
+                        <span className="text-slate-500">{lang === 'bn' ? 'প্যাকেজ:' : 'Package:'}</span>{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">{house.data.wifiCardDataDetails}</strong>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-1.5 text-[11px] text-cyan-900/80 dark:text-cyan-200/80">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'পেমেন্ট করে অ্যাপ্রুভাল পেলেই অটোমেটিক আপনার সামনে কার্ড কোড ও কপি অপশন চলে আসবে।'
+                      : 'Card code unlocks automatically with 1-click Copy immediately after payment verification.'}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {house.data.promoCode?.code && Number(house.data.promoCode.discount) > 0 && (
               <div className="mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs">
@@ -354,6 +463,8 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
               <div className="flex flex-wrap gap-2">
                 {variations.map((v, idx) => {
                   const selected = idx === selectedVarIdx;
+                  const varBasePrice = Number(v.price) || Number(house.data.rent) || 0;
+                  const varEffectivePrice = getEffectivePrice(house, siteSettings, idx, now);
                   return (
                     <button
                       key={idx}
@@ -373,8 +484,21 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                           className="w-7 h-7 rounded-lg object-cover border border-white/40 shrink-0"
                         />
                       )}
-                      <span>
-                        {v.label} · {formatBDT(v.price)}
+                      <span className="inline-flex items-baseline gap-1.5 tabular-nums">
+                        <span>
+                          {getVariationDisplayLabel(v.label, lang)} · {formatBDT(varEffectivePrice)}
+                        </span>
+                        {varBasePrice > varEffectivePrice && (
+                          <span
+                            className={`line-through text-[11px] font-normal ${
+                              selected
+                                ? 'text-white/70 dark:text-slate-950/65'
+                                : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {formatBDT(varBasePrice)}
+                          </span>
+                        )}
                       </span>
                     </button>
                   );
@@ -383,8 +507,8 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             </div>
           )}
 
-          {/* Delivery & MOQ Summary (shown for physical & VIP SIM; hidden for digital & no-address telecom offers) */}
-          {!isDigital && !isTelecomDriveProduct(house) && (
+          {/* Delivery & MOQ Summary (shown for physical & VIP SIM; hidden for digital, wifi_bazar_card & no-address telecom offers) */}
+          {!isDigital && !isTelecomDriveProduct(house) && !isWifiCard && (
             <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200/80 dark:border-emerald-950 space-y-1.5 text-xs">
               <div className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200">
                 <Truck className="w-4 h-4 text-emerald-700 dark:text-amber-400" />
@@ -417,8 +541,13 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
               <input
                 type="number"
                 min={Number(house.data.moq) || 1}
+                max={isWifiCard ? Math.max(1, wifiAvailableStock) : undefined}
                 value={qty}
-                onChange={(e) => setQty(Math.max(Number(house.data.moq) || 1, Number(e.target.value) || 1))}
+                onChange={(e) => {
+                  const minV = Number(house.data.moq) || 1;
+                  const val = Math.max(minV, Number(e.target.value) || 1);
+                  setQty(isWifiCard ? Math.min(val, Math.max(1, wifiAvailableStock)) : val);
+                }}
                 className="w-24 h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm font-mono-num"
               />
             </div>
@@ -426,17 +555,29 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
+                disabled={isWifiCard && (isWifiInactive || wifiAvailableStock <= 0)}
                 onClick={() => onOrderNow(house, activeVariation, qty)}
-                className="min-h-[48px] px-5 rounded-xl bg-emerald-800 hover:bg-emerald-900 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+                className="min-h-[48px] px-5 rounded-xl bg-emerald-800 hover:bg-emerald-900 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Check className="w-4 h-4" />
-                <span>{tr(lang, 'order_now')}</span>
+                <span>
+                  {isWifiCard && (isWifiInactive || wifiAvailableStock <= 0)
+                    ? isWifiInactive
+                      ? lang === 'bn'
+                        ? 'বর্তমানে বন্ধ'
+                        : 'Inactive'
+                      : lang === 'bn'
+                      ? 'স্টক শেষ'
+                      : 'Out of Stock'
+                    : tr(lang, 'order_now')}
+                </span>
               </button>
 
               <button
                 type="button"
+                disabled={isWifiCard && (isWifiInactive || wifiAvailableStock <= 0)}
                 onClick={() => onAddToCart(house, activeVariation)}
-                className="min-h-[48px] px-5 rounded-xl border border-emerald-800 dark:border-amber-400 text-emerald-800 dark:text-amber-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+                className="min-h-[48px] px-5 rounded-xl border border-emerald-800 dark:border-amber-400 text-emerald-800 dark:text-amber-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <ShoppingBag className="w-4 h-4" />
                 <span>{tr(lang, 'add_cart')}</span>
@@ -445,49 +586,91 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           </div>
 
           {/* Seller / Store Card */}
-          <div className="pt-4 border-t border-slate-200 dark:border-emerald-950 flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => onOpenStore(sellerId)}
-              className="flex items-center gap-3 min-w-0 text-left hover:opacity-80 transition-opacity"
-            >
-              {sellerLogo ? (
-                <img
-                  src={sellerLogo}
-                  alt={sellerName}
-                  referrerPolicy="no-referrer"
-                  className="w-10 h-10 rounded-full object-cover border border-slate-200 dark:border-emerald-900 shrink-0"
-                />
-              ) : (
-                <div className="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center text-emerald-800 dark:text-amber-300 shrink-0">
-                  <Store className="w-5 h-5" />
-                </div>
-              )}
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-sm font-semibold truncate">{sellerName}</span>
-                  {sellerUser && (
-                    <RoleBadge
-                      role={sellerUser.role || 'seller'}
-                      email={sellerUser.email}
-                      lang={lang}
-                    />
-                  )}
-                </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">
-                  {lang === 'bn' ? 'স্টোর ভিজিট করুন' : 'Visit Store'}
-                </div>
+          <div className="pt-5 border-t border-slate-200 dark:border-emerald-950">
+            <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-950 space-y-4">
+              <div className="flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-medium">
+                  {lang === 'bn' ? 'বিক্রেতার তথ্য' : 'Seller Profile'}
+                </span>
+                {sellerUser?.isOnline && (
+                  <span className="font-semibold text-emerald-700 dark:text-amber-300 whitespace-nowrap">
+                    {lang === 'bn' ? 'এখন অনলাইন' : 'Online now'}
+                  </span>
+                )}
               </div>
-            </button>
 
-            <button
-              type="button"
-              onClick={() => onChatWithSeller(sellerId)}
-              className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 dark:bg-emerald-950/70 hover:bg-slate-200 dark:hover:bg-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-            >
-              <MessageCircle className="w-4 h-4" />
-              <span>{tr(lang, 'chat_seller')}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => onOpenStore(sellerId)}
+                className="w-full group flex items-center gap-3.5 text-left rounded-xl p-1.5 -m-1.5 hover:bg-white/80 dark:hover:bg-[#0d1f1d]/80 transition-colors"
+              >
+                <RoleAvatar
+                  name={sellerName}
+                  email={sellerUser?.email}
+                  profilePic={sellerLogo || sellerUser?.profilePic}
+                  role={sellerUser?.role || 'seller'}
+                  sizeClass="w-12 h-12"
+                />
+
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="font-display text-[15px] sm:text-base font-bold text-slate-900 dark:text-white leading-snug break-words line-clamp-2">
+                    {sellerName}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                    {sellerUser && (
+                      <RoleBadge
+                        role={sellerUser.role || 'seller'}
+                        email={sellerUser.email}
+                        lang={lang}
+                      />
+                    )}
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {sellerUser && (
+                        <span aria-hidden="true" className="text-slate-300 dark:text-emerald-800">
+                          ·
+                        </span>
+                      )}
+                      <span>
+                        {isMainSuperAdminAccount(sellerUser?.email)
+                          ? lang === 'bn'
+                            ? 'অফিশিয়াল স্টোর'
+                            : 'Official Store'
+                          : lang === 'bn'
+                          ? 'মার্কেটপ্লেস স্টোর'
+                          : 'Seller Shop'}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                <span
+                  aria-hidden="true"
+                  className="w-9 h-9 rounded-full bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-900 flex items-center justify-center text-slate-400 dark:text-slate-500 group-hover:text-emerald-800 dark:group-hover:text-amber-300 group-hover:border-emerald-700/50 dark:group-hover:border-amber-400/50 transition-colors shrink-0"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </span>
+              </button>
+
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onOpenStore(sellerId)}
+                  className="flex-1 min-w-[145px] min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-900 hover:border-emerald-700/60 dark:hover:border-amber-400/60 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                >
+                  <Store className="w-4 h-4 text-emerald-700 dark:text-amber-400 shrink-0" />
+                  <span>{lang === 'bn' ? 'স্টোর ভিজিট করুন' : 'Visit Store'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onChatWithSeller(sellerId)}
+                  className="flex-1 min-w-[155px] min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-emerald-950/80 border border-slate-200 dark:border-emerald-900 hover:bg-slate-200 dark:hover:bg-emerald-900 text-emerald-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>{tr(lang, 'chat_seller')}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -574,7 +757,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                             onNotify(lang === 'bn' ? 'লিংক কপি হয়েছে!' : 'Link copied!', 'success');
                           }}
                           className="p-2 rounded-lg bg-slate-100 dark:bg-emerald-950 text-slate-600 dark:text-slate-300 shrink-0"
-                          title="Copy URL"
+                          title={lang === 'bn' ? 'URL কপি করুন' : 'Copy URL'}
                         >
                           <Copy className="w-3.5 h-3.5" />
                         </button>
@@ -648,6 +831,65 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           );
         })()}
 
+      {/* Purchased Wi-Fi Bazar Card Codes (ONLY shown to the verified buyer of this order) */}
+      {isWifiCard && (buyerDeliveredWifiOrders.length > 0 || buyerPendingWifiOrders.length > 0) && (
+        <section className="rounded-2xl bg-cyan-50/85 dark:bg-cyan-950/35 border border-cyan-300 dark:border-cyan-800 p-5 space-y-3">
+          <div className="flex items-center gap-2 font-display font-bold text-base text-cyan-900 dark:text-cyan-200">
+            <Wifi className="w-5 h-5" />
+            <span>
+              {lang === 'bn'
+                ? 'আপনার কেনা Wi-Fi Bazar Card কোডসমূহ'
+                : 'Your Purchased Wi-Fi Bazar Card Code(s)'}
+            </span>
+          </div>
+
+          {buyerDeliveredWifiOrders.map((ord) => (
+            <div key={ord.orderId} className="space-y-2 p-3 rounded-xl bg-white/80 dark:bg-[#071312] border border-cyan-200 dark:border-cyan-900">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span className="font-mono-num">
+                  #{ord.orderId.slice(-6)} · TrxID: {ord.trxId || 'N/A'}
+                </span>
+                <span>{formatDateShort(ord.cardDeliveredAt || ord.createdAt, lang)}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {(ord.assignedCardCodes || []).map((code, idx) => (
+                  <div
+                    key={`${ord.orderId}-${idx}`}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-cyan-50/70 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800"
+                  >
+                    <span className="font-mono-num font-bold text-sm tracking-wider text-slate-900 dark:text-amber-300 break-all">
+                      {code}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(code);
+                        onNotify(lang === 'bn' ? 'কার্ড কোড কপি হয়েছে!' : 'Card code copied!', 'success');
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'কপি' : 'Copy'}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+
+          {buyerPendingWifiOrders.length > 0 && (
+            <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs font-semibold text-amber-900 dark:text-amber-200">
+              <Lock className="w-4 h-4 shrink-0" />
+              <span>
+                {lang === 'bn'
+                  ? `আপনার ${buyerPendingWifiOrders.length}টি অর্ডার পেমেন্ট যাচাইয়ের অপেক্ষায় রয়েছে। অ্যাপ্রুভ হলেই এখানে কোড আনলক হবে।`
+                  : `You have ${buyerPendingWifiOrders.length} order(s) awaiting payment approval. Codes will unlock here automatically once verified.`}
+              </span>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Description & Video Review */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-7 bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-5 sm:p-6 space-y-4">
@@ -664,7 +906,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
               <div className="aspect-video rounded-xl overflow-hidden bg-black">
                 <iframe
                   src={v.embed}
-                  title={v.title || 'Video Review'}
+                  title={v.title || (lang === 'bn' ? 'ভিডিও রিভিউ' : 'Video Review')}
                   allowFullScreen
                   className="w-full h-full border-0"
                 />
@@ -726,7 +968,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                   className="p-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200/70 dark:border-emerald-950"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs font-semibold">{rev.userName || 'Customer'}</div>
+                    <div className="text-xs font-semibold">
+                      {rev.userName || (lang === 'bn' ? 'কাস্টমার' : 'Customer')}
+                    </div>
                     <div className="flex items-center gap-2">
                       <span className="text-xs text-amber-500 font-mono-num">
                         ★ {rev.rating || 5}

@@ -21,6 +21,7 @@ import {
   set,
   get,
   onDisconnect,
+  runTransaction,
 } from 'firebase/database';
 
 const firebaseConfig = {
@@ -46,6 +47,7 @@ export {
   set,
   get,
   onDisconnect,
+  runTransaction,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signOut,

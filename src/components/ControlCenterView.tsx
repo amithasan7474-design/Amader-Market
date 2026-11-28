@@ -9,13 +9,16 @@ import {
   Crown,
   Edit3,
   ExternalLink,
+  FileCode2,
   Flame,
   ImagePlus,
   KeyRound,
+  LayoutGrid,
   Link2,
   Loader2,
   Lock,
   MessageCircle,
+  ChevronRight,
   Package,
   Phone,
   Plus,
@@ -34,10 +37,24 @@ import {
   UserCheck,
   Users,
   Wallet,
+  Wifi,
   X,
 } from 'lucide-react';
 import { db, get, onValue, push, ref, remove, update } from '../services/firebase';
+import {
+  addWifiCardCodesToVault,
+  createNotification,
+  deliverWifiCardForOrder,
+  logActivity,
+  notifyMainSuperAdmins,
+  orderContainsWifiCard,
+  parseCardCodesFromText,
+  rejectWifiCardOrder,
+} from '../services/wifiCardService';
+import { downloadSingleIndexHtml } from '../utils/singleFileDownload';
+import { WifiCardVaultStudio } from './WifiCardVaultStudio';
 import type {
+  ActivityLogItem,
   AdminActionRequest,
   ChatThread,
   ControlTab,
@@ -62,11 +79,21 @@ import {
   formatBDT,
   formatDateShort,
   formatTimeAgo,
+  getAdminActionTypeLabel,
+  getCategoryLabel,
+  getCurrentAppBaseUrl,
+  getOrderStatusLabel,
   getParsedReviews,
+  getPaymentMethodLabel,
+  getPaymentProviderLabel,
+  getPostStatusLabel,
+  getProductTypeLabel,
   getRoleLabel,
   getSafeImage,
   getTelecomCategoryLabel,
+  getVariationDisplayLabel,
   getWaLink,
+  getWithdrawalStatusLabel,
   isClothingCategory,
   isDrivePackageCategory,
   isLiquidWeightCategory,
@@ -74,10 +101,11 @@ import {
   isModeratorOrAbove,
   isSuperAdminAccount,
   isUserOnline,
+  isWifiCardProduct,
   MAIN_SUPER_ADMIN_EMAIL,
   openExternalUrl,
+  resolveCampaign11Title,
   ROLE_HIERARCHY,
-  TARGET_WEBSITE_URL,
 } from '../utils/i18n';
 import { normalizeExternalUrl, uploadImageFile } from '../utils/imageUpload';
 import { RoleAvatar, RoleBadge } from './RoleBadge';
@@ -136,6 +164,8 @@ const EMPTY_HOUSE_DATA: HouseData = {
   productType: 'physical',
   telecomCompany: '',
   offerValidity: '',
+  wifiCardDataDetails: '',
+  wifiCardStatus: 'active',
   saleType: 'regular',
   flashPrice: 0,
   flashDuration: 24,
@@ -160,6 +190,26 @@ const EMPTY_HOUSE_DATA: HouseData = {
     nagadType: 'Personal',
   },
 };
+
+function sanitizeFirebaseValue<T>(value: T): T {
+  if (typeof value === 'number') {
+    return (Number.isFinite(value) ? value : 0) as unknown as T;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => sanitizeFirebaseValue(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    Object.entries(value as Record<string, unknown>).forEach(([k, v]) => {
+      if (v === undefined) return;
+      out[k] = sanitizeFirebaseValue(v);
+    });
+    return out as T;
+  }
+  return value;
+}
 
 export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
   lang,
@@ -210,6 +260,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
   const [digitalTexts, setDigitalTexts] = useState<DigitalTextItem[]>([]);
   const [uploadingImages, setUploadingImages] = useState(false);
   const [uploadingVarIdx, setUploadingVarIdx] = useState<number | null>(null);
+  const [savingProduct, setSavingProduct] = useState(false);
   const [imgText, setImgText] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('ALL');
@@ -221,6 +272,17 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
   const [withdrawMethod, setWithdrawMethod] = useState<'bKash' | 'Nagad'>('bKash');
   const [withdrawAcct, setWithdrawAcct] = useState('');
   const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
+  const [stagedWifiCodes, setStagedWifiCodes] = useState<string[]>([]);
+  const [draftWifiCodes, setDraftWifiCodes] = useState<string[]>([]);
+  const [wifiDraftResetSeq, setWifiDraftResetSeq] = useState(0);
+  const [deliveringOrderId, setDeliveringOrderId] = useState<string | null>(null);
+  const [rejectingOrderId, setRejectingOrderId] = useState<string | null>(null);
+  const [quickUploadOrderId, setQuickUploadOrderId] = useState<string | null>(null);
+  const [quickUploadHouseId, setQuickUploadHouseId] = useState<string>('');
+  const [quickUploadCodesText, setQuickUploadCodesText] = useState<string>('');
+  const [quickUploadingOrder, setQuickUploadingOrder] = useState(false);
+  const [downloadingHtml, setDownloadingHtml] = useState(false);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogItem[]>([]);
 
   const isMainSuperAdmin = isMainSuperAdminAccount(userEmail);
   const isAnySuperAdmin = isSuperAdminAccount(userEmail, userProfile?.role || role);
@@ -297,6 +359,24 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
     withdrawals.length,
   ]);
 
+  // Listen to admin activity logs (Main Super Admin view)
+  useEffect(() => {
+    if (!isMainSuperAdmin) {
+      setActivityLogs([]);
+      return;
+    }
+    const logsRef = ref(db, 'activity_logs');
+    const unsub = onValue(logsRef, (snap) => {
+      const val = (snap.val() || {}) as Record<string, ActivityLogItem>;
+      const list = Object.keys(val)
+        .map((k) => ({ ...val[k], id: k }))
+        .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
+        .slice(0, 25);
+      setActivityLogs(list);
+    });
+    return () => unsub();
+  }, [isMainSuperAdmin]);
+
   useEffect(() => {
     if (!userUid || externalChatThreads) return;
     const chatsRef = ref(db, 'chats');
@@ -353,7 +433,9 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
       houses.filter(
         (h) =>
           h.data?.status === 'pending' &&
-          (isMainSuperAdmin || h.data?.productType !== 'digital' || isOwnProduct(h))
+          (isMainSuperAdmin ||
+            (h.data?.productType !== 'digital' && h.data?.productType !== 'wifi_bazar_card') ||
+            isOwnProduct(h))
       ),
     [houses, isMainSuperAdmin, userUid]
   );
@@ -425,6 +507,36 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
   );
 
   const walletBalance = Number(userProfile?.walletBalance) || 0;
+
+  const wifiCardStats = useMemo(() => {
+    const cards = myHouses.filter((h) => h.data?.productType === 'wifi_bazar_card');
+    const availableStock = cards.reduce(
+      (sum, h) => sum + (Number(h.data?.wifiCardMeta?.availableCount ?? h.data?.stock) || 0),
+      0
+    );
+    const soldCards = cards.reduce(
+      (sum, h) => sum + (Number(h.data?.wifiCardMeta?.soldCount) || 0),
+      0
+    );
+    const approvedCards = cards.filter((h) => h.data?.status === 'approved').length;
+    const pendingCards = cards.filter((h) => h.data?.status === 'pending').length;
+    const rejectedCards = cards.filter((h) => h.data?.status === 'rejected').length;
+    const cardOrders = reportOrdersBase.filter((o) => orderContainsWifiCard(o, houses));
+    const deliveredCardOrders = cardOrders.filter((o) => o.status === 'Delivered' || o.cardDeliveredAt);
+    const revenue = deliveredCardOrders.reduce((sum, o) => sum + (Number(o.totalPrice) || 0), 0);
+    const commission = deliveredCardOrders.reduce((sum, o) => sum + (Number(o.commissionAmount) || 0), 0);
+    return {
+      totalCards: cards.length,
+      availableStock,
+      soldCards,
+      approvedCards,
+      pendingCards,
+      rejectedCards,
+      pendingOrders: cardOrders.filter((o) => o.status === 'Pending' && !o.cardDeliveredAt).length,
+      revenue,
+      commission,
+    };
+  }, [myHouses, reportOrdersBase, houses]);
 
   // User Management Dashboard computed lists
   const onlineUsersCount = useMemo(
@@ -593,10 +705,14 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
         (siteSettings.categories || []).find((c) => !isDrivePackageCategory(c)) || 'অন্যান্য',
       telecomCompany: '',
       offerValidity: '',
+      wifiCardDataDetails: '',
+      wifiCardStatus: 'active',
       status: isAnySuperAdmin ? 'approved' : 'pending',
       campaign11: { active: false, discount: 0, type: 'percent' },
       promoCode: { code: '', discount: 0, type: 'percent' },
     });
+    setStagedWifiCodes([]);
+    setDraftWifiCodes([]);
     setWholesalePrice(0);
     setOwnerPhone(userProfile?.phone || '');
     setDigitalSecret('');
@@ -620,7 +736,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
     setFormData({
       ...EMPTY_HOUSE_DATA,
       ...h.data,
-      digitalExpiryHours: canLoadDigitalSecrets ? h.data.digitalExpiryHours : '',
+      digitalExpiryHours: canLoadDigitalSecrets ? h.data.digitalExpiryHours ?? '' : '',
       campaign11: h.data.campaign11
         ? {
             active: Boolean(h.data.campaign11.active),
@@ -669,6 +785,8 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
 
     setImgText((h.data.imageLinks || []).join('\n'));
     setVideoUrl(h.data.videoLinks?.[0]?.url || '');
+    setStagedWifiCodes([]);
+    setDraftWifiCodes([]);
     setTab('editor');
   };
 
@@ -735,11 +853,14 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
   const submitAdminActionRequest = async (
     req: Omit<AdminActionRequest, 'id' | 'status' | 'timestamp'>
   ) => {
-    await push(ref(db, 'admin_action_requests'), {
-      ...req,
-      status: 'Pending',
-      timestamp: Date.now(),
-    });
+    await push(
+      ref(db, 'admin_action_requests'),
+      sanitizeFirebaseValue({
+        ...req,
+        status: 'Pending',
+        timestamp: Date.now(),
+      })
+    );
     onNotify(
       lang === 'bn'
         ? 'রিকোয়েস্টটি সুপার এডমিনের অ্যাপ্রুভালের জন্য পাঠানো হয়েছে! সুপার এডমিন অ্যাপ্রুভ করলে এটি কার্যকর হবে।'
@@ -807,22 +928,25 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
         ? siteSettings.telecomCategories
         : DEFAULT_TELECOM_CATEGORIES;
     const normalizedProductType = effectiveProductType;
+    const isWifiCard = normalizedProductType === 'wifi_bazar_card';
     const isTelecomOrSimType =
       normalizedProductType === 'telecom' ||
       normalizedProductType === 'vip_sim' ||
       normalizedProductType === 'data_package';
     const isOfferNoAddressType =
       normalizedProductType === 'telecom' ||
-      normalizedProductType === 'data_package';
+      normalizedProductType === 'data_package' ||
+      isWifiCard;
     const resolvedTelecomCat = isTelecomOrSimType
       ? (formData.telecomCompany || availableTelecomCats[0] || '').trim()
       : '';
-    const resolvedCategory =
-      normalizedProductType === 'vip_sim'
-        ? resolvedTelecomCat || 'VIP SIM'
-        : isTelecomOrSimType
-        ? resolvedTelecomCat || 'টেলিকম ও সিম'
-        : formData.category;
+    const resolvedCategory = isWifiCard
+      ? 'Wi-Fi Bazar Card'
+      : normalizedProductType === 'vip_sim'
+      ? resolvedTelecomCat || 'VIP SIM'
+      : isTelecomOrSimType
+      ? resolvedTelecomCat || 'টেলিকম ও সিম'
+      : formData.category;
 
     const cleanedVariations: ProductVariation[] = (formData.variations || [])
       .filter((v) => (v.label || '').trim() || (v.image || '').trim())
@@ -838,31 +962,74 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
         return clean;
       });
 
+    const safeNum = (v: unknown, fallback = 0): number => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : fallback;
+    };
+
+    const combinedNewWifiCodes = isWifiCard
+      ? Array.from(
+          new Set(
+            [...stagedWifiCodes, ...draftWifiCodes]
+              .map((c) => c.trim())
+              .filter(Boolean)
+          )
+        )
+      : [];
+
+    const resolvedWifiStock = isWifiCard
+      ? editingId
+        ? safeNum(origHouse?.data?.wifiCardMeta?.availableCount ?? origHouse?.data?.stock, 0) +
+          (isMainSuperAdmin || ownsExisting ? draftWifiCodes.length : 0)
+        : combinedNewWifiCodes.length
+      : formData.stock === undefined
+      ? 15
+      : safeNum(formData.stock, 15);
+
     const payload: HouseData = {
       ...formData,
+      status:
+        !editingId && isWifiCard && !isMainSuperAdmin
+          ? 'pending'
+          : formData.status,
       category: resolvedCategory,
       telecomCompany: resolvedTelecomCat,
-      offerValidity: isTelecomOrSimType ? (formData.offerValidity || '').trim() : '',
+      offerValidity: isTelecomOrSimType || isWifiCard ? (formData.offerValidity || '').trim() : '',
+      wifiCardDataDetails: isWifiCard ? (formData.wifiCardDataDetails || '').trim() : '',
+      wifiCardStatus: isWifiCard
+        ? formData.wifiCardStatus === 'inactive'
+          ? 'inactive'
+          : 'active'
+        : undefined,
+      wifiCardMeta: isWifiCard
+        ? editingId && origHouse?.data?.wifiCardMeta
+          ? origHouse.data.wifiCardMeta
+          : {
+              availableCount: combinedNewWifiCodes.length,
+              soldCount: 0,
+              totalCount: combinedNewWifiCodes.length,
+            }
+        : undefined,
       location: isOfferNoAddressType || isDigital ? '' : (formData.location || '').trim(),
-      rent: Number(formData.rent) || 0,
-      oldPrice: Number(formData.oldPrice) || 0,
-      stock: formData.stock === undefined ? 15 : Number(formData.stock),
-      flashPrice: Number(formData.flashPrice) || 0,
-      flashDuration: formData.flashDuration === undefined ? 24 : Number(formData.flashDuration),
+      rent: safeNum(formData.rent, 0),
+      oldPrice: safeNum(formData.oldPrice, 0),
+      stock: resolvedWifiStock,
+      flashPrice: safeNum(formData.flashPrice, 0),
+      flashDuration: formData.flashDuration === undefined ? 24 : safeNum(formData.flashDuration, 24),
       deliveryChargeDhaka:
         isOfferNoAddressType || isDigital
           ? 0
           : formData.deliveryChargeDhaka === undefined
           ? 60
-          : Number(formData.deliveryChargeDhaka),
+          : safeNum(formData.deliveryChargeDhaka, 60),
       deliveryChargeOutside:
         isOfferNoAddressType || isDigital
           ? 0
           : formData.deliveryChargeOutside === undefined
           ? 120
-          : Number(formData.deliveryChargeOutside),
+          : safeNum(formData.deliveryChargeOutside, 120),
       productType: normalizedProductType,
-      variations: cleanedVariations,
+      variations: isWifiCard ? [] : cleanedVariations,
       imageLinks: imgs,
       videoLinks: videoUrl.trim() ? [{ title: 'Video Review', url: videoUrl.trim() }] : [],
       digitalLinks: canWriteDigitalFields ? cleanedLinks : origHouse?.data?.digitalLinks || [],
@@ -872,16 +1039,16 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
           ? digitalSecret.trim()
           : ''
         : origHouse?.data?.secretInfo || '',
-      ownerId: preservedOwnerId,
+      ownerId: preservedOwnerId || '',
       ownerName: preservedOwnerName,
       storeName: editingId ? origHouse?.data?.storeName ?? '' : userProfile?.storeName || '',
       storeLogo: editingId ? origHouse?.data?.storeLogo ?? '' : userProfile?.storeLogo || '',
     };
 
-    if (formData.promoCode?.code?.trim() && Number(formData.promoCode?.discount) > 0) {
+    if (formData.promoCode?.code?.trim() && safeNum(formData.promoCode?.discount, 0) > 0) {
       payload.promoCode = {
         code: formData.promoCode.code.trim().toUpperCase(),
-        discount: Number(formData.promoCode.discount),
+        discount: safeNum(formData.promoCode.discount, 0),
         type: formData.promoCode.type === 'fixed' ? 'fixed' : 'percent',
       };
     } else {
@@ -889,7 +1056,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
     }
 
     const hiddenPayload: HouseAdminHiddenData = {
-      wholesalePrice,
+      wholesalePrice: safeNum(wholesalePrice, 0),
       ownerPhone: ownerPhone.trim(),
       digitalSecret: canWriteDigitalFields
         ? isDigital
@@ -900,9 +1067,12 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
       digitalTexts: canWriteDigitalFields ? cleanedTexts : origHouse?.adminHiddenData?.digitalTexts || [],
     };
 
-    if (payload.saleType === 'flash' && Number(payload.flashDuration) > 0) {
-      payload.flashEndTime = Date.now() + Number(payload.flashDuration) * 3600000;
+    if (payload.saleType === 'flash' && safeNum(payload.flashDuration, 0) > 0) {
+      payload.flashEndTime = Date.now() + safeNum(payload.flashDuration, 24) * 3600000;
     }
+
+    const cleanPayload = sanitizeFirebaseValue(payload);
+    const cleanHiddenPayload = sanitizeFirebaseValue(hiddenPayload);
 
     const confirmSave = await confirm({
       title: editingId
@@ -919,28 +1089,34 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
       message: editingId
         ? !isMainSuperAdmin
           ? lang === 'bn'
-            ? `"${payload.title}" প্রোডাক্টটি এডিট করার রিকোয়েস্ট মেইন সুপার এডমিনের কাছে পাঠাতে চান?`
-            : `Send edit request for "${payload.title}" to Main Super Admin?`
+            ? `"${cleanPayload.title}" প্রোডাক্টটি এডিট করার রিকোয়েস্ট মেইন সুপার এডমিনের কাছে পাঠাতে চান?`
+            : `Send edit request for "${cleanPayload.title}" to Main Super Admin?`
           : lang === 'bn'
-          ? `আপনি কি "${payload.title}" প্রোডাক্টের পরিবর্তনগুলো সেভ করতে চান?`
-          : `Save updates to "${payload.title}"?`
+          ? `আপনি কি "${cleanPayload.title}" প্রোডাক্টের পরিবর্তনগুলো সেভ করতে চান?`
+          : `Save updates to "${cleanPayload.title}"?`
         : lang === 'bn'
-        ? `আপনি কি "${payload.title}" নতুন প্রোডাক্ট হিসেবে মার্কেটপ্লেসে প্রকাশ করতে চান?`
-        : `Publish "${payload.title}" to the marketplace?`,
+        ? `আপনি কি "${cleanPayload.title}" নতুন প্রোডাক্ট হিসেবে মার্কেটপ্লেসে প্রকাশ করতে চান?`
+        : `Publish "${cleanPayload.title}" to the marketplace?`,
       tone: 'primary',
     });
     if (!confirmSave) return;
 
+    setSavingProduct(true);
     try {
       if (editingId) {
+        if (isWifiCard && draftWifiCodes.length > 0 && (isMainSuperAdmin || ownsExisting)) {
+          await addWifiCardCodesToVault(editingId, draftWifiCodes, userUid || '');
+          setDraftWifiCodes([]);
+          setWifiDraftResetSeq((s) => s + 1);
+        }
         if (!isMainSuperAdmin) {
           await submitAdminActionRequest({
             actionType: 'edit_product',
             targetId: editingId,
-            targetTitle: payload.title,
-            productData: payload,
-            wholesalePrice,
-            adminHiddenData: hiddenPayload,
+            targetTitle: cleanPayload.title,
+            productData: cleanPayload,
+            wholesalePrice: safeNum(wholesalePrice, 0),
+            adminHiddenData: cleanHiddenPayload,
             requestedByUid: userUid,
             requestedByName: userProfile?.name || userEmail || 'Admin',
             requestedByEmail: userEmail || '',
@@ -949,24 +1125,78 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
           setTab('products');
           return;
         }
-        await update(ref(db, `houses/${editingId}`), {
-          data: payload,
-          adminHiddenData: hiddenPayload,
-          ownerId: preservedOwnerId,
-        });
+        await update(
+          ref(db, `houses/${editingId}`),
+          sanitizeFirebaseValue({
+            data: cleanPayload,
+            adminHiddenData: cleanHiddenPayload,
+            ownerId: preservedOwnerId || '',
+          })
+        );
+        if (isWifiCard) {
+          await addWifiCardCodesToVault(editingId, [], userUid || '');
+        }
         onNotify(lang === 'bn' ? 'প্রোডাক্ট আপডেট হয়েছে!' : 'Product updated!', 'success');
       } else {
-        await push(ref(db, 'houses'), {
-          data: payload,
-          adminHiddenData: hiddenPayload,
-          ownerId: userUid,
-          createdAt: Date.now(),
-        });
-        onNotify(lang === 'bn' ? 'নতুন প্রোডাক্ট প্রকাশিত হয়েছে!' : 'Product published!', 'success');
+        const createdRef = await push(
+          ref(db, 'houses'),
+          sanitizeFirebaseValue({
+            data: cleanPayload,
+            adminHiddenData: cleanHiddenPayload,
+            ownerId: userUid || '',
+            createdAt: Date.now(),
+          })
+        );
+        if (isWifiCard && createdRef.key && combinedNewWifiCodes.length > 0) {
+          await addWifiCardCodesToVault(createdRef.key, combinedNewWifiCodes, userUid || '');
+          setStagedWifiCodes([]);
+          setDraftWifiCodes([]);
+          setWifiDraftResetSeq((s) => s + 1);
+        }
+        if (isWifiCard && !isMainSuperAdmin) {
+          await notifyMainSuperAdmins(users, {
+            type: 'card_pending',
+            titleBn: 'নতুন Wi-Fi Bazar Card অ্যাপ্রুভাল রিকোয়েস্ট',
+            titleEn: 'New Wi-Fi Bazar Card Approval Request',
+            messageBn: `${preservedOwnerName} "${cleanPayload.title}" (${combinedNewWifiCodes.length}টি কোড) অ্যাপ্রুভালের জন্য জমা দিয়েছে।`,
+            messageEn: `${preservedOwnerName} submitted "${cleanPayload.title}" (${combinedNewWifiCodes.length} codes) for approval.`,
+            houseId: createdRef.key || undefined,
+          });
+        }
+        if (isWifiCard) {
+          await logActivity({
+            action: 'wifi_card_created',
+            actorUid: userUid,
+            actorName: preservedOwnerName,
+            actorEmail: userEmail || '',
+            targetId: createdRef.key || '',
+            targetTitle: cleanPayload.title,
+            details: `Codes uploaded: ${combinedNewWifiCodes.length} · Status: ${cleanPayload.status}`,
+          });
+        }
+        onNotify(
+          isWifiCard && !isMainSuperAdmin
+            ? lang === 'bn'
+              ? 'Wi-Fi Bazar Card মেইন সুপার এডমিনের অ্যাপ্রুভালের জন্য পাঠানো হয়েছে!'
+              : 'Wi-Fi Bazar Card submitted for Main Super Admin approval!'
+            : lang === 'bn'
+            ? 'নতুন প্রোডাক্ট প্রকাশিত হয়েছে!'
+            : 'Product published!',
+          'success'
+        );
       }
       setTab('products');
-    } catch {
-      onNotify(lang === 'bn' ? 'সংরক্ষণে সমস্যা হয়েছে।' : 'Failed to save product.', 'error');
+    } catch (err) {
+      console.error('Failed to save product:', err);
+      const errMsg = err instanceof Error ? err.message : '';
+      onNotify(
+        lang === 'bn'
+          ? `সংরক্ষণে সমস্যা হয়েছে${errMsg ? `: ${errMsg}` : '।'}`
+          : `Failed to save product${errMsg ? `: ${errMsg}` : '.'}`,
+        'error'
+      );
+    } finally {
+      setSavingProduct(false);
     }
   };
 
@@ -1079,8 +1309,8 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
       title: lang === 'bn' ? 'রিকোয়েস্ট অ্যাপ্রুভ ও কার্যকর?' : 'Approve & Execute Request?',
       message:
         lang === 'bn'
-          ? `আপনি কি "${req.targetTitle}" এর উপর (${req.actionType.replace('_', ' ')}) রিকোয়েস্টটি অ্যাপ্রুভ ও কার্যকর করতে চান?`
-          : `Are you sure you want to approve and execute "${req.targetTitle}" (${req.actionType.replace('_', ' ')})?`,
+          ? `আপনি কি "${req.targetTitle}" এর উপর (${getAdminActionTypeLabel(req.actionType, lang)}) রিকোয়েস্টটি অ্যাপ্রুভ ও কার্যকর করতে চান?`
+          : `Are you sure you want to approve and execute "${req.targetTitle}" (${getAdminActionTypeLabel(req.actionType, lang)})?`,
       detail: `${lang === 'bn' ? 'আবেদনকারী:' : 'Requested by:'} ${req.requestedByName}`,
       tone: req.actionType.startsWith('delete') ? 'danger' : 'warning',
     });
@@ -1157,17 +1387,247 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
     });
     if (!ok) return;
     await update(ref(db, `houses/${id}/data`), { status, statusUpdatedAt: Date.now() });
-    onNotify(`Product ${status}!`, 'success');
+    if (hObj && isWifiCardProduct(hObj)) {
+      const ownerId = hObj.ownerId || hObj.data?.ownerId;
+      if (ownerId) {
+        await createNotification(ownerId, {
+          type: status === 'approved' ? 'card_approved' : 'card_rejected',
+          titleBn:
+            status === 'approved'
+              ? 'আপনার Wi-Fi Bazar Card অ্যাপ্রুভ হয়েছে!'
+              : 'Wi-Fi Bazar Card রিজেক্ট হয়েছে',
+          titleEn:
+            status === 'approved'
+              ? 'Your Wi-Fi Bazar Card is Approved!'
+              : 'Wi-Fi Bazar Card Rejected',
+          messageBn:
+            status === 'approved'
+              ? `"${hObj.data.title}" এখন মার্কেটপ্লেসে লাইভ হয়েছে।`
+              : `"${hObj.data.title}" রিজেক্ট করা হয়েছে।`,
+          messageEn:
+            status === 'approved'
+              ? `"${hObj.data.title}" is now live in the marketplace.`
+              : `"${hObj.data.title}" was rejected.`,
+          houseId: hObj.id,
+        });
+      }
+      await logActivity({
+        action: status === 'approved' ? 'wifi_card_approved' : 'wifi_card_rejected',
+        actorUid: userUid,
+        actorName: userProfile?.name || userEmail || 'Super Admin',
+        actorEmail: userEmail || '',
+        targetId: hObj.id,
+        targetTitle: hObj.data.title,
+      });
+    }
+    onNotify(
+      lang === 'bn'
+        ? status === 'approved'
+          ? 'পোস্ট অ্যাপ্রুভ হয়েছে!'
+          : 'পোস্ট রিজেক্ট হয়েছে!'
+        : `Product ${status}!`,
+      'success'
+    );
+  };
+
+  const getOrderWifiTargetHouses = (order: OrderItem): HouseItem[] => {
+    const list: HouseItem[] = [];
+    if (order.isCart && Array.isArray(order.cartItems)) {
+      order.cartItems.forEach((ci) => {
+        const h = houses.find((x) => x.id === ci.id);
+        if (h && isWifiCardProduct(h) && !list.some((item) => item.id === h.id)) {
+          list.push(h);
+        }
+      });
+    } else if (order.houseId) {
+      const h = houses.find((x) => x.id === order.houseId);
+      if (h) list.push(h);
+    }
+    return list;
+  };
+
+  const openQuickUploadForOrder = (order: OrderItem) => {
+    const targets = getOrderWifiTargetHouses(order);
+    const defaultHouseId = targets[0]?.id || order.houseId || '';
+    setQuickUploadOrderId(order.orderId);
+    setQuickUploadHouseId(defaultHouseId);
+    setQuickUploadCodesText('');
+  };
+
+  const handleDeliverWifiCardOrder = async (order: OrderItem, skipConfirm = false) => {
+    if (!skipConfirm) {
+      const ok = await confirm({
+        title: lang === 'bn' ? 'অর্ডার অ্যাপ্রুভ ও কার্ড ডেলিভারি?' : 'Approve Order & Auto-Deliver Card?',
+        message:
+          lang === 'bn'
+            ? `অর্ডার #${order.orderId.slice(-6)} (${order.name} · TrxID: ${order.trxId || 'N/A'}) অ্যাপ্রুভ করে স্বয়ংক্রিয়ভাবে কার্ড কোড পাঠাতে চান?`
+            : `Approve order #${order.orderId.slice(-6)} (TrxID: ${order.trxId || 'N/A'}) and automatically deliver unused card code(s)?`,
+        tone: 'primary',
+      });
+      if (!ok) return;
+    }
+    setDeliveringOrderId(order.orderId);
+    try {
+      const res = await deliverWifiCardForOrder({
+        order,
+        houses,
+        siteSettings,
+        users,
+        verifierUid: userUid || '',
+        verifierName: userProfile?.name || userEmail || 'Admin',
+        verifierEmail: userEmail || '',
+        canApproveAll: isMainSuperAdmin,
+        isAdminActor: isAdmin,
+      });
+      if (res.ok) {
+        if (quickUploadOrderId === order.orderId) {
+          setQuickUploadOrderId(null);
+          setQuickUploadCodesText('');
+        }
+        onNotify(
+          lang === 'bn'
+            ? `অর্ডার অ্যাপ্রুভ সম্পন্ন! ${res.totalDelivered}টি ইউনিক কার্ড কোড অটো ডেলিভারি হয়েছে।`
+            : `Order approved! ${res.totalDelivered} unique card code(s) delivered automatically.`,
+          'success'
+        );
+      } else if (res.reason === 'out_of_stock') {
+        openQuickUploadForOrder(order);
+        onNotify(
+          lang === 'bn'
+            ? `ভল্টে পর্যাপ্ত Unused কোড নেই (${res.missingProductTitle || 'Card'}) — নিচের বক্সে কোড লিখে সরাসরি আপলোড ও অ্যাপ্রুভ করুন!`
+            : `Insufficient unused codes for "${res.missingProductTitle || 'Card'}" — upload code(s) right below and approve!`,
+          'error'
+        );
+      } else if (res.reason === 'already_delivered') {
+        onNotify(
+          lang === 'bn' ? 'এই অর্ডারের কার্ড কোড আগেই ডেলিভারি হয়ে গেছে!' : 'Card code already delivered for this order!',
+          'info'
+        );
+      } else if (res.reason === 'in_progress') {
+        onNotify(
+          lang === 'bn'
+            ? 'এই অর্ডারটি প্রক্রিয়াধীন আছে — কয়েক সেকেন্ড পর আবার চেষ্টা করুন।'
+            : 'Delivery already in progress — please retry in a few seconds.',
+          'info'
+        );
+      } else if (res.reason === 'permission_denied') {
+        onNotify(
+          lang === 'bn'
+            ? 'শুধুমাত্র মেইন সুপার এডমিন বা এই কার্ডের পোস্টদাতা অর্ডার অ্যাপ্রুভ করতে পারবেন!'
+            : 'Only Main Super Admin or the post owner can approve this card order!',
+          'error'
+        );
+      } else {
+        onNotify(lang === 'bn' ? 'কার্ড ডেলিভারিতে সমস্যা হয়েছে।' : 'Failed to deliver card.', 'error');
+      }
+    } finally {
+      setDeliveringOrderId(null);
+    }
+  };
+
+  const handleRejectWifiCardOrder = async (order: OrderItem) => {
+    const ok = await confirm({
+      title: lang === 'bn' ? 'Wi-Fi Card অর্ডার রিজেক্ট করবেন?' : 'Reject Wi-Fi Card Order?',
+      message:
+        lang === 'bn'
+          ? `আপনি কি অর্ডার #${order.orderId.slice(-6)} (${order.name} · TrxID: ${order.trxId || 'N/A'}) সরাসরি রিজেক্ট করতে চান? কাস্টমার কোনো কার্ড কোড পাবে না।`
+          : `Reject order #${order.orderId.slice(-6)} (${order.name}) directly? Customer will not receive any code.`,
+      tone: 'danger',
+    });
+    if (!ok) return;
+    setRejectingOrderId(order.orderId);
+    try {
+      const res = await rejectWifiCardOrder({
+        order,
+        verifierUid: userUid || '',
+        verifierName: userProfile?.name || userEmail || 'Admin',
+        verifierEmail: userEmail || '',
+      });
+      if (res.ok) {
+        if (quickUploadOrderId === order.orderId) {
+          setQuickUploadOrderId(null);
+          setQuickUploadCodesText('');
+        }
+        onNotify(
+          lang === 'bn' ? 'Wi-Fi Card অর্ডার রিজেক্ট করা হয়েছে।' : 'Wi-Fi Card order rejected.',
+          'info'
+        );
+      } else if (res.reason === 'already_delivered') {
+        onNotify(
+          lang === 'bn'
+            ? 'কার্ড কোড ইতিমধ্যেই ডেলিভারি হয়ে গেছে, তাই রিজেক্ট করা যাবে না।'
+            : 'Already delivered — cannot reject.',
+          'error'
+        );
+      } else {
+        onNotify(lang === 'bn' ? 'অর্ডার রিজেক্ট করতে সমস্যা হয়েছে।' : 'Failed to reject order.', 'error');
+      }
+    } finally {
+      setRejectingOrderId(null);
+    }
+  };
+
+  const handleQuickUploadWifiCodesForOrder = async (order: OrderItem, alsoApprove: boolean) => {
+    const parsed = parseCardCodesFromText(quickUploadCodesText);
+    const targetHouseId = quickUploadHouseId || getOrderWifiTargetHouses(order)[0]?.id || order.houseId || '';
+    if (!targetHouseId) {
+      onNotify(lang === 'bn' ? 'টার্গেট কার্ড প্রোডাক্ট পাওয়া যায়নি।' : 'Target Wi-Fi card not found.', 'error');
+      return;
+    }
+    if (parsed.length === 0) {
+      onNotify(
+        lang === 'bn' ? 'কমপক্ষে একটি নতুন কার্ড কোড লিখুন।' : 'Please enter at least one new card code.',
+        'error'
+      );
+      return;
+    }
+    setQuickUploadingOrder(true);
+    try {
+      const addRes = await addWifiCardCodesToVault(targetHouseId, parsed, userUid || '');
+      if (addRes.addedCount === 0 && !alsoApprove) {
+        onNotify(
+          lang === 'bn'
+            ? 'সব কোড আগে থেকেই ভল্টে আছে — কোনো নতুন কোড যোগ হয়নি।'
+            : 'All entered codes already exist in vault.',
+          'error'
+        );
+        return;
+      }
+      if (addRes.addedCount > 0) {
+        setQuickUploadCodesText('');
+        onNotify(
+          lang === 'bn'
+            ? `${addRes.addedCount}টি নতুন কার্ড কোড ভল্টে আপলোড হয়েছে!`
+            : `${addRes.addedCount} new code(s) uploaded to vault!`,
+          'success'
+        );
+      }
+      if (alsoApprove) {
+        await handleDeliverWifiCardOrder(order, true);
+      }
+    } catch {
+      onNotify(lang === 'bn' ? 'কোড আপলোডে সমস্যা হয়েছে।' : 'Failed to upload codes.', 'error');
+    } finally {
+      setQuickUploadingOrder(false);
+    }
   };
 
   const handleOrderStatus = async (order: OrderItem, status: string) => {
     if (status === order.status) return;
+    if (
+      orderContainsWifiCard(order, houses) &&
+      (status === 'Confirmed' || status === 'Delivered') &&
+      !order.cardDeliveredAt
+    ) {
+      await handleDeliverWifiCardOrder(order);
+      return;
+    }
     const ok = await confirm({
       title: lang === 'bn' ? 'অর্ডার স্ট্যাটাস পরিবর্তন' : 'Change Order Status?',
       message:
         lang === 'bn'
-          ? `অর্ডার #${order.orderId} (${order.name}) এর স্ট্যাটাস "${order.status}" থেকে "${status}" করতে চান?`
-          : `Change Order #${order.orderId} status from "${order.status}" to "${status}"?`,
+          ? `অর্ডার #${order.orderId} (${order.name}) এর স্ট্যাটাস "${getOrderStatusLabel(order.status, lang)}" থেকে "${getOrderStatusLabel(status, lang)}" করতে চান?`
+          : `Change Order #${order.orderId} status from "${getOrderStatusLabel(order.status, lang)}" to "${getOrderStatusLabel(status, lang)}"?`,
       tone: status === 'Cancelled' ? 'danger' : 'warning',
     });
     if (!ok) return;
@@ -1186,7 +1646,12 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
         totalProfitAmount: (siteSettings.totalProfitAmount || 0) + profit,
       });
     }
-    onNotify(`Order marked as ${status}`, 'success');
+    onNotify(
+      lang === 'bn'
+        ? `অর্ডার স্ট্যাটাস "${getOrderStatusLabel(status, 'bn')}" করা হয়েছে`
+        : `Order marked as ${status}`,
+      'success'
+    );
   };
 
   const handleRequestWithdraw = async (e: React.FormEvent) => {
@@ -1207,8 +1672,8 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
       title: lang === 'bn' ? 'উইথড্র রিকোয়েস্ট কনফার্মেশন' : 'Confirm Withdrawal Request',
       message:
         lang === 'bn'
-          ? `আপনি কি ${withdrawMethod} (${withdrawAcct.trim()}) নাম্বারে ${formatBDT(amt)} টাকা উত্তোলনের রিকোয়েস্ট পাঠাতে চান?`
-          : `Request withdrawal of ${formatBDT(amt)} to ${withdrawMethod} (${withdrawAcct.trim()})?`,
+          ? `আপনি কি ${getPaymentProviderLabel(withdrawMethod, lang)} (${withdrawAcct.trim()}) নাম্বারে ${formatBDT(amt)} টাকা উত্তোলনের রিকোয়েস্ট পাঠাতে চান?`
+          : `Request withdrawal of ${formatBDT(amt)} to ${getPaymentProviderLabel(withdrawMethod, lang)} (${withdrawAcct.trim()})?`,
       tone: 'primary',
     });
     if (!ok) return;
@@ -1233,7 +1698,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
       title: lang === 'bn' ? 'উইথড্র অ্যাকশন কনফার্মেশন' : 'Confirm Withdrawal Action',
       message:
         lang === 'bn'
-          ? `আপনি কি ${w.userName} এর ${formatBDT(w.amount)} (${w.method}: ${w.account}) রিকোয়েস্টটি "${
+          ? `আপনি কি ${w.userName} এর ${formatBDT(w.amount)} (${getPaymentProviderLabel(w.method, lang)}: ${w.account}) রিকোয়েস্টটি "${
               status === 'Sent' ? 'পেমেন্ট সম্পন্ন' : 'রিজেক্ট'
             }" করতে চান?`
           : `Mark ${w.userName}'s ${formatBDT(w.amount)} withdrawal as "${status}"?`,
@@ -1247,7 +1712,14 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
       const curr = Number(snap.val()?.walletBalance) || 0;
       await update(uRef, { walletBalance: curr + Number(w.amount) });
     }
-    onNotify(`Withdrawal ${status}`, 'success');
+    onNotify(
+      lang === 'bn'
+        ? status === 'Sent'
+          ? 'উইথড্র পেমেন্ট সম্পন্ন হয়েছে!'
+          : 'উইথড্র রিকোয়েস্ট রিজেক্ট করা হয়েছে।'
+        : `Withdrawal ${status}`,
+      'success'
+    );
   };
 
   const changeUserRole = async (targetUser: UserProfile, nextRole: UserRole) => {
@@ -1442,20 +1914,33 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
     return list.sort((a, b) => (b.date || 0) - (a.date || 0));
   }, [houses, myHouses, isMainSuperAdmin]);
 
+  const tabIcons: Record<ControlTab, React.ReactNode> = {
+    overview: <LayoutGrid className="w-3.5 h-3.5 shrink-0" />,
+    products: <Package className="w-3.5 h-3.5 shrink-0" />,
+    editor: <Edit3 className="w-3.5 h-3.5 shrink-0" />,
+    orders: <ShoppingBag className="w-3.5 h-3.5 shrink-0" />,
+    inbox: <MessageCircle className="w-3.5 h-3.5 shrink-0" />,
+    wallet: <Wallet className="w-3.5 h-3.5 shrink-0" />,
+    approvals: <Shield className="w-3.5 h-3.5 shrink-0" />,
+    users: <Users className="w-3.5 h-3.5 shrink-0" />,
+    reviews: <Star className="w-3.5 h-3.5 shrink-0" />,
+    site_settings: <Settings className="w-3.5 h-3.5 shrink-0" />,
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-5 space-y-6">
-      {/* Header with Highlighted Profile Avatar + Gorgeous Role Badge */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-4">
+    <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-5 space-y-5">
+      {/* Clean Modern Control Center Header */}
+      <div className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
           <RoleAvatar
             name={userProfile?.name}
             email={userEmail}
             profilePic={userProfile?.profilePic || userProfile?.storeLogo}
             role={role}
-            sizeClass="w-12 h-12"
+            sizeClass="w-12 h-12 sm:w-14 sm:h-14"
           />
           <div className="min-w-0 space-y-1">
-            <h1 className="font-display text-lg sm:text-xl font-bold truncate">
+            <h1 className="font-display text-lg sm:text-xl font-bold tracking-tight truncate">
               {isMainSuperAdmin
                 ? lang === 'bn'
                   ? 'মেইন সুপার এডমিন ড্যাশবোর্ড'
@@ -1468,9 +1953,10 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                 ? 'ওয়েবসাইট কন্ট্রোল সেন্টার'
                 : 'Website Control Center'}
             </h1>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <RoleBadge role={role} email={userEmail} lang={lang} size="sm" />
-              <span className="text-xs text-slate-500 dark:text-slate-400 truncate">{userEmail}</span>
+              <span aria-hidden="true">·</span>
+              <span className="truncate">{userEmail}</span>
             </div>
           </div>
         </div>
@@ -1480,28 +1966,108 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
             <button
               type="button"
               onClick={handleMessageMainSuperAdmin}
-              className="min-h-[40px] px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5"
+              className="min-h-[44px] px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{lang === 'bn' ? 'সুপার এডমিনকে মেসেজ দিন' : 'Message Super Admin'}</span>
+              <span>{lang === 'bn' ? 'সুপার এডমিনকে মেসেজ' : 'Message Super Admin'}</span>
             </button>
           )}
           <button
             type="button"
             onClick={startNewProduct}
-            className="min-h-[40px] px-4 rounded-xl bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[44px] px-4 rounded-xl bg-emerald-800 hover:bg-emerald-900 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
           >
             <Plus className="w-4 h-4" />
-            <span>{lang === 'bn' ? 'নতুন প্রোডাক্ট' : 'Add Product'}</span>
+            <span>{lang === 'bn' ? 'নতুন প্রোডাক্ট যোগ' : 'Add Product'}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => openExternalUrl(TARGET_WEBSITE_URL)}
-            className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 dark:bg-[#071312] border border-slate-200 dark:border-emerald-950 text-xs font-semibold inline-flex items-center gap-1.5"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{lang === 'bn' ? 'লাইভ সাইট' : 'Live Site'}</span>
-          </button>
+          {isAnySuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setTab('site_settings')}
+              className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                tab === 'site_settings'
+                  ? 'bg-emerald-50 border-emerald-700 text-emerald-900 dark:bg-emerald-950/70 dark:border-amber-400 dark:text-amber-300'
+                  : 'bg-slate-50 dark:bg-[#071312] border-slate-200 dark:border-emerald-950 hover:border-emerald-700/60'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+              <span>{lang === 'bn' ? 'সাইট সেটিংস' : 'Site Settings'}</span>
+            </button>
+          )}
+          {isMainSuperAdmin && (
+            <button
+              type="button"
+              disabled={downloadingHtml}
+              onClick={async () => {
+                if (downloadingHtml) return;
+                setDownloadingHtml(true);
+                try {
+                  await downloadSingleIndexHtml(lang, onNotify, userEmail);
+                } finally {
+                  setDownloadingHtml(false);
+                }
+              }}
+              className="min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-[#071312] border border-emerald-700/40 dark:border-amber-400/40 text-emerald-900 dark:text-amber-300 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 transition-colors disabled:opacity-60"
+              title={
+                lang === 'bn'
+                  ? 'সব ফাইল একসাথে একটি index.html ডাউনলোড করুন'
+                  : 'Download complete all-in-one index.html'
+              }
+            >
+              {downloadingHtml ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileCode2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {downloadingHtml
+                  ? lang === 'bn'
+                    ? 'তৈরি হচ্ছে...'
+                    : 'Preparing...'
+                  : lang === 'bn'
+                  ? 'ডাউনলোড index.html'
+                  : 'Download index.html'}
+              </span>
+            </button>
+          )}
+          {siteSettings.showControlExternalLink !== false && (() => {
+            const rawExt = (siteSettings.controlExternalUrl || '').trim();
+            const resolvedExtUrl = rawExt
+              ? /^(https?:|mailto:|tel:)/i.test(rawExt)
+                ? rawExt
+                : `https://${rawExt}`
+              : getCurrentAppBaseUrl();
+            return (
+              <a
+                href={resolvedExtUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => {
+                  const androidBridge = (
+                    window as unknown as { AmaderAndroid?: { openExternal?: (u: string) => void } }
+                  ).AmaderAndroid;
+                  if (androidBridge?.openExternal) {
+                    e.preventDefault();
+                    androidBridge.openExternal(resolvedExtUrl);
+                  }
+                }}
+                aria-label={lang === 'bn' ? 'এক্সটার্নাল লিংক খুলুন' : 'Open External Link'}
+                title={resolvedExtUrl}
+                className="min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-950 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:border-emerald-700/60 hover:text-emerald-700 dark:hover:text-amber-300 transition-colors cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {rawExt
+                    ? lang === 'bn'
+                      ? 'লিংক খুলুন'
+                      : 'Open Link'
+                    : lang === 'bn'
+                    ? 'লাইভ সাইট'
+                    : 'Live Site'}
+                </span>
+              </a>
+            );
+          })()}
         </div>
       </div>
 
@@ -1523,43 +2089,55 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
         </div>
       )}
 
-      {/* Horizontal Tab Strip */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-        {tabs
-          .filter((t) => t.show)
-          .map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => {
-                if (t.id === 'editor') {
-                  startNewProduct();
-                } else {
-                  setTab(t.id);
-                  if (t.id === 'orders' && onMarkSellerOrdersSeen) {
-                    onMarkSellerOrdersSeen();
-                  }
-                }
-              }}
-              className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 ${
-                tab === t.id
-                  ? 'bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950'
-                  : 'bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              <span>{t.label}</span>
-              {Boolean(t.badge && t.badge > 0) && (
-                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center leading-none">
-                  {t.badge! > 99 ? '99+' : t.badge}
-                </span>
-              )}
-            </button>
-          ))}
+      {/* Modern Segmented Navigation Bar */}
+      <div className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-1.5">
+        <div className="flex flex-nowrap sm:flex-wrap items-center gap-1 overflow-x-auto no-scrollbar">
+          {tabs
+            .filter((t) => t.show)
+            .map((t) => {
+              const isActive = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    if (t.id === 'editor') {
+                      startNewProduct();
+                    } else {
+                      setTab(t.id);
+                      if (t.id === 'orders' && onMarkSellerOrdersSeen) {
+                        onMarkSellerOrdersSeen();
+                      }
+                    }
+                  }}
+                  className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 ${
+                    isActive
+                      ? 'bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-emerald-950/50'
+                  }`}
+                >
+                  {tabIcons[t.id]}
+                  <span>{t.label}</span>
+                  {Boolean(t.badge && t.badge > 0) && (
+                    <span
+                      className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold font-mono-num flex items-center justify-center leading-none ${
+                        isActive
+                          ? 'bg-white/25 text-white dark:bg-slate-950/25 dark:text-slate-950'
+                          : 'bg-rose-600 text-white'
+                      }`}
+                    >
+                      {t.badge! > 99 ? '99+' : t.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+        </div>
       </div>
 
       {/* TAB: OVERVIEW */}
       {tab === 'overview' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Store Activation Banner (Controlled by Main Super Admin ON/OFF Switch) */}
           {!isMainSuperAdmin &&
             siteSettings.enableDedicatedStore !== false &&
@@ -1597,7 +2175,10 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                         }}
                         className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#071312] border border-amber-300 dark:border-amber-700 text-[11px] font-mono-num font-bold inline-flex items-center gap-1.5"
                       >
-                        <span>bKash: {siteSettings.storeBkash || siteSettings.advanceBkash}</span>
+                        <span>
+                          {getPaymentProviderLabel('bKash', lang)}:{' '}
+                          {siteSettings.storeBkash || siteSettings.advanceBkash}
+                        </span>
                         <Copy className="w-3 h-3 text-emerald-700 dark:text-amber-300" />
                       </button>
                     )}
@@ -1614,7 +2195,10 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                         }}
                         className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#071312] border border-amber-300 dark:border-amber-700 text-[11px] font-mono-num font-bold inline-flex items-center gap-1.5"
                       >
-                        <span>Nagad: {siteSettings.storeNagad || siteSettings.advanceNagad}</span>
+                        <span>
+                          {getPaymentProviderLabel('Nagad', lang)}:{' '}
+                          {siteSettings.storeNagad || siteSettings.advanceNagad}
+                        </span>
                         <Copy className="w-3 h-3 text-emerald-700 dark:text-amber-300" />
                       </button>
                     )}
@@ -1635,22 +2219,23 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
               </div>
             )}
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {/* Compact 4-Metric KPI Strip */}
+          <div className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 dark:divide-emerald-950/70 overflow-hidden">
             <button
               type="button"
               onClick={() => setTab('products')}
-              className="relative bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 hover:border-emerald-700 dark:hover:border-amber-400 rounded-2xl p-4 text-left transition-colors"
+              className="relative p-4 text-left hover:bg-slate-50 dark:hover:bg-emerald-950/30 transition-colors border-r border-slate-100 dark:border-emerald-950/70 lg:border-r-0"
             >
               {unseenProductUpdatesCount > 0 && (
                 <span className="absolute top-3 right-3 min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[10px] font-bold flex items-center justify-center">
                   {unseenProductUpdatesCount}
                 </span>
               )}
-              <div className="text-xs text-slate-500 flex items-center gap-1.5">
+              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <Package className="w-4 h-4 text-emerald-700 dark:text-amber-400" />
                 <span>{lang === 'bn' ? 'মোট প্রোডাক্ট' : 'Products'}</span>
               </div>
-              <div className="mt-2 font-display text-2xl font-bold font-mono-num">
+              <div className="mt-1.5 font-display text-2xl font-bold tabular-nums font-mono-num">
                 {myHouses.length}
               </div>
             </button>
@@ -1658,14 +2243,14 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
             <button
               type="button"
               onClick={() => setTab('orders')}
-              className="relative bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 hover:border-emerald-700 dark:hover:border-amber-400 rounded-2xl p-4 text-left transition-colors"
+              className="relative p-4 text-left hover:bg-slate-50 dark:hover:bg-emerald-950/30 transition-colors"
             >
               {unseenSellerOrdersCount > 0 && (
                 <span className="absolute top-3 right-3 min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[10px] font-bold flex items-center justify-center">
                   {unseenSellerOrdersCount}
                 </span>
               )}
-              <div className="text-xs text-slate-500 flex items-center gap-1.5">
+              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <ShoppingBag className="w-4 h-4 text-emerald-700 dark:text-amber-400" />
                 <span>
                   {isMainSuperAdmin
@@ -1677,17 +2262,17 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                     : 'My Post Orders'}
                 </span>
               </div>
-              <div className="mt-2 font-display text-2xl font-bold font-mono-num">
+              <div className="mt-1.5 font-display text-2xl font-bold tabular-nums font-mono-num">
                 {visibleOrders.length}
               </div>
             </button>
 
-            <div className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-4">
-              <div className="text-xs text-slate-500 flex items-center gap-1.5">
+            <div className="p-4 border-r border-slate-100 dark:border-emerald-950/70 lg:border-r-0">
+              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-amber-400" />
                 <span>{lang === 'bn' ? 'মোট বিক্রয়' : 'Delivered Sales'}</span>
               </div>
-              <div className="mt-2 font-display text-2xl font-bold font-mono-num text-emerald-800 dark:text-amber-400">
+              <div className="mt-1.5 font-display text-2xl font-bold tabular-nums font-mono-num text-emerald-800 dark:text-amber-400">
                 {formatBDT(deliveredSales)}
               </div>
             </div>
@@ -1695,156 +2280,325 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
             <button
               type="button"
               onClick={() => setTab('wallet')}
-              className="relative bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 hover:border-emerald-700 dark:hover:border-amber-400 rounded-2xl p-4 text-left transition-colors"
+              className="relative p-4 text-left hover:bg-slate-50 dark:hover:bg-emerald-950/30 transition-colors"
             >
               {pendingWithdrawalsCount > 0 && (
                 <span className="absolute top-3 right-3 min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[10px] font-bold flex items-center justify-center">
                   {pendingWithdrawalsCount}
                 </span>
               )}
-              <div className="text-xs text-slate-500 flex items-center gap-1.5">
+              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <Wallet className="w-4 h-4 text-emerald-700 dark:text-amber-400" />
                 <span>{lang === 'bn' ? 'ওয়ালেট ব্যালেন্স' : 'Wallet Balance'}</span>
               </div>
-              <div className="mt-2 font-display text-2xl font-bold font-mono-num">
+              <div className="mt-1.5 font-display text-2xl font-bold tabular-nums font-mono-num">
                 {formatBDT(walletBalance)}
               </div>
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            <button
-              type="button"
-              onClick={startNewProduct}
-              className="p-5 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 text-left hover:border-emerald-700 dark:hover:border-amber-400 transition-colors"
-            >
-              <Plus className="w-5 h-5 text-emerald-700 dark:text-amber-400 mb-2" />
-              <div className="font-display font-bold text-base">
-                {lang === 'bn' ? 'নতুন প্রোডাক্ট যোগ করুন' : 'Publish New Product'}
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                {lang === 'bn'
-                  ? '১১.১১ ক্যাম্পেইন, ছবি, দাম ও ডেলিভারি চার্জ সেট করুন'
-                  : 'Add images, 11.11 deals, pricing & variations'}
-              </div>
-            </button>
+          {/* Beginner-Friendly Quick Action Hub */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="font-display text-sm font-bold text-slate-700 dark:text-slate-200">
+                {lang === 'bn' ? 'সহজ শর্টকাট ও ম্যানেজমেন্ট' : 'Quick Management'}
+              </h2>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {lang === 'bn' ? 'যেকোনো কার্ডে ট্যাপ করুন' : 'Tap any section to open'}
+              </span>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => setTab('inbox')}
-              className="relative p-5 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 text-left hover:border-emerald-700 dark:hover:border-amber-400 transition-colors"
-            >
-              {unreadInboxCount > 0 && (
-                <span className="absolute top-4 right-4 min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[11px] font-bold flex items-center justify-center">
-                  {unreadInboxCount}
-                </span>
-              )}
-              <MessageCircle className="w-5 h-5 text-emerald-700 dark:text-amber-400 mb-2" />
-              <div className="font-display font-bold text-base">
-                {lang === 'bn' ? 'মেসেজ ইনবক্স' : 'Message Inbox'}
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                {lang === 'bn'
-                  ? `${effectiveChatThreads.length}টি চ্যাট · সরাসরি কাস্টমার ও সাপোর্ট মেসেজ`
-                  : `${effectiveChatThreads.length} threads · Live customer & support chats`}
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTab('reviews')}
-              className="relative p-5 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 text-left hover:border-emerald-700 dark:hover:border-amber-400 transition-colors"
-            >
-              {unseenReviewsCount > 0 && (
-                <span className="absolute top-4 right-4 min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[11px] font-bold flex items-center justify-center">
-                  {unseenReviewsCount}
-                </span>
-              )}
-              <Star className="w-5 h-5 text-amber-500 mb-2" />
-              <div className="font-display font-bold text-base">
-                {lang === 'bn' ? 'কাস্টমার রিভিউ' : 'Customer Reviews'}
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                {lang === 'bn'
-                  ? 'প্রোডাক্টের সব রেটিং ও রিভিউ দেখুন'
-                  : 'Inspect latest customer ratings & feedback'}
-              </div>
-            </button>
-
-            {isAnySuperAdmin && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <button
                 type="button"
-                onClick={() => setTab('users')}
-                className="relative p-5 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 text-left hover:border-emerald-700 dark:hover:border-amber-400 transition-colors"
+                onClick={startNewProduct}
+                className="group p-4 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 hover:border-emerald-700 dark:hover:border-amber-400 text-left flex items-center gap-3.5 transition-colors"
               >
-                {unseenUsersCount > 0 && (
-                  <span className="absolute top-4 right-4 min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[11px] font-bold flex items-center justify-center">
-                    +{unseenUsersCount}
+                <div className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Plus className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-display font-bold text-sm truncate">
+                    {lang === 'bn' ? 'নতুন প্রোডাক্ট যোগ করুন' : 'Publish New Product'}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                    {lang === 'bn'
+                      ? 'ছবি, সাইজ, ওজন, দাম ও অফার সেট করুন'
+                      : 'Add photos, sizes, weight, pricing & deals'}
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-amber-400 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('orders');
+                  onMarkSellerOrdersSeen?.();
+                }}
+                className="group relative p-4 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 hover:border-emerald-700 dark:hover:border-amber-400 text-left flex items-center gap-3.5 transition-colors"
+              >
+                <div className="w-11 h-11 rounded-xl bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 flex items-center justify-center shrink-0">
+                  <ShoppingBag className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-display font-bold text-sm truncate">
+                    {lang === 'bn' ? 'অর্ডার ও রসিদ প্রিন্ট' : 'Orders & Invoice Slip'}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                    {lang === 'bn'
+                      ? `${visibleOrders.length}টি অর্ডার · ১ ক্লিকে কপি ও ডেমো প্রিন্ট`
+                      : `${visibleOrders.length} orders · 1-click copy & invoice print`}
+                  </div>
+                </div>
+                {unseenSellerOrdersCount > 0 ? (
+                  <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[11px] font-bold flex items-center justify-center shrink-0">
+                    {unseenSellerOrdersCount}
                   </span>
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-amber-400 shrink-0" />
                 )}
-                <Users className="w-5 h-5 text-emerald-700 dark:text-amber-400 mb-2" />
-                <div className="font-display font-bold text-base">
-                  {lang === 'bn' ? 'ইউজার ও রোল ড্যাশবোর্ড' : 'User Management Dashboard'}
-                </div>
-                <div className="text-xs text-slate-500 mt-1">
-                  {lang === 'bn'
-                    ? `মোট ${users.length} জন ইউজার · রোল ব্যাজ ও সরাসরি মেসেজ`
-                    : `${users.length} users · Role badges & direct messaging`}
-                </div>
               </button>
-            )}
 
-            {isModeratorLevel && (
               <button
                 type="button"
-                onClick={() => setTab('approvals')}
-                className="relative p-5 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 text-left hover:border-emerald-700 dark:hover:border-amber-400 transition-colors"
+                onClick={() => setTab('inbox')}
+                className="group relative p-4 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 hover:border-emerald-700 dark:hover:border-amber-400 text-left flex items-center gap-3.5 transition-colors"
               >
-                {totalPendingCount > 0 && (
-                  <span className="absolute top-4 right-4 min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[11px] font-bold flex items-center justify-center">
-                    {totalPendingCount}
+                <div className="w-11 h-11 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
+                  <MessageCircle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-display font-bold text-sm truncate">
+                    {lang === 'bn' ? 'মেসেজ ইনবক্স' : 'Message Inbox'}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                    {lang === 'bn'
+                      ? `${effectiveChatThreads.length}টি চ্যাট · সরাসরি কাস্টমার ও সাপোর্ট`
+                      : `${effectiveChatThreads.length} threads · Live customer & support chats`}
+                  </div>
+                </div>
+                {unreadInboxCount > 0 ? (
+                  <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[11px] font-bold flex items-center justify-center shrink-0">
+                    {unreadInboxCount}
                   </span>
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-amber-400 shrink-0" />
                 )}
-                <Shield className="w-5 h-5 text-rose-600 dark:text-amber-400 mb-2" />
-                <div className="font-display font-bold text-base">
-                  {isMainSuperAdmin
-                    ? lang === 'bn'
-                      ? `সুপার এডমিন অ্যাপ্রুভাল (${totalPendingCount})`
-                      : `Super Approvals (${totalPendingCount})`
-                    : lang === 'bn'
-                    ? `ইউজার/সেলার রিকোয়েস্ট (${totalPendingCount})`
-                    : `Pending Requests (${totalPendingCount})`}
-                </div>
-                <div className="text-xs text-slate-500 mt-1">
-                  {isMainSuperAdmin
-                    ? lang === 'bn'
-                      ? 'এডমিন ও সহকারী সুপার এডমিনের ডিলিট/এডিট ও পোস্ট অনুমোদন'
-                      : 'Approve staff delete/edit requests & pending posts'
-                    : lang === 'bn'
-                    ? 'ইউজার ও সেলারদের পেন্ডিং পোস্ট ও স্টোর রিকোয়েস্ট দেখুন'
-                    : 'Review user/seller posts & store activation requests'}
-                </div>
               </button>
-            )}
 
-            {isAnySuperAdmin && (
               <button
                 type="button"
-                onClick={() => setTab('site_settings')}
-                className="p-5 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 text-left hover:border-emerald-700 dark:hover:border-amber-400 transition-colors"
+                onClick={() => setTab('reviews')}
+                className="group relative p-4 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 hover:border-emerald-700 dark:hover:border-amber-400 text-left flex items-center gap-3.5 transition-colors"
               >
-                <Settings className="w-5 h-5 text-emerald-700 dark:text-amber-400 mb-2" />
-                <div className="font-display font-bold text-base">
-                  {lang === 'bn' ? 'সম্পূর্ণ ওয়েবসাইট সেটিংস' : 'Global Website Control'}
+                <div className="w-11 h-11 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Star className="w-5 h-5" />
                 </div>
-                <div className="text-xs text-slate-500 mt-1">
-                  {lang === 'bn'
-                    ? 'অটো-রোটেশন (10s/15s/30s), ১১.১১ ক্যাম্পেইন ও চ্যাট কন্ট্রোল'
-                    : 'Auto-rotate, 11.11 campaign, banners & permissions'}
+                <div className="min-w-0 flex-1">
+                  <div className="font-display font-bold text-sm truncate">
+                    {lang === 'bn' ? 'কাস্টমার রিভিউ' : 'Customer Reviews'}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                    {lang === 'bn'
+                      ? 'প্রোডাক্টের রেটিং ও মতামত দেখুন'
+                      : 'Inspect latest customer ratings & feedback'}
+                  </div>
                 </div>
+                {unseenReviewsCount > 0 ? (
+                  <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[11px] font-bold flex items-center justify-center shrink-0">
+                    {unseenReviewsCount}
+                  </span>
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-amber-400 shrink-0" />
+                )}
               </button>
-            )}
+
+              {isAnySuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setTab('users')}
+                  className="group relative p-4 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 hover:border-emerald-700 dark:hover:border-amber-400 text-left flex items-center gap-3.5 transition-colors"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                    <Users className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-display font-bold text-sm truncate">
+                      {lang === 'bn' ? 'ইউজার ও রোল কন্ট্রোল' : 'User Management'}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                      {lang === 'bn'
+                        ? `মোট ${users.length} জন · অনলাইন ${onlineUsersCount} জন`
+                        : `${users.length} users · ${onlineUsersCount} online now`}
+                    </div>
+                  </div>
+                  {unseenUsersCount > 0 ? (
+                    <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[11px] font-bold flex items-center justify-center shrink-0">
+                      +{unseenUsersCount}
+                    </span>
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-amber-400 shrink-0" />
+                  )}
+                </button>
+              )}
+
+              {isModeratorLevel && (
+                <button
+                  type="button"
+                  onClick={() => setTab('approvals')}
+                  className="group relative p-4 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 hover:border-emerald-700 dark:hover:border-amber-400 text-left flex items-center gap-3.5 transition-colors"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 flex items-center justify-center shrink-0">
+                    <Shield className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-display font-bold text-sm truncate">
+                      {isMainSuperAdmin
+                        ? lang === 'bn'
+                          ? `সুপার অ্যাপ্রুভাল (${totalPendingCount})`
+                          : `Super Approvals (${totalPendingCount})`
+                        : lang === 'bn'
+                        ? `পেন্ডিং রিকোয়েস্ট (${totalPendingCount})`
+                        : `Pending Requests (${totalPendingCount})`}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                      {isMainSuperAdmin
+                        ? lang === 'bn'
+                          ? 'পোস্ট, স্টোর ও স্টাফ রিকোয়েস্ট অনুমোদন'
+                          : 'Approve staff actions, stores & posts'
+                        : lang === 'bn'
+                        ? 'পেন্ডিং পোস্ট ও স্টোর রিকোয়েস্ট দেখুন'
+                        : 'Review pending posts & store requests'}
+                    </div>
+                  </div>
+                  {totalPendingCount > 0 ? (
+                    <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white font-mono-num text-[11px] font-bold flex items-center justify-center shrink-0">
+                      {totalPendingCount}
+                    </span>
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-amber-400 shrink-0" />
+                  )}
+                </button>
+              )}
+
+              {isAnySuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setTab('site_settings')}
+                  className="group p-4 rounded-2xl bg-white dark:bg-[#0d1f1d] border border-emerald-300/70 dark:border-amber-500/40 hover:border-emerald-700 dark:hover:border-amber-400 text-left flex items-center gap-3.5 transition-colors sm:col-span-2 lg:col-span-3"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 flex items-center justify-center shrink-0">
+                    <Settings className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-display font-bold text-sm truncate">
+                      {lang === 'bn'
+                        ? 'স্মার্ট ওয়েবসাইট সেটিংস (থিম, পেমেন্ট, ফুটার, ব্যানার ও ক্যাটাগরি)'
+                        : 'Smart Website Settings (Theme, Payments, Footer, Banners & Categories)'}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                      {lang === 'bn'
+                        ? 'সহজ ক্যাটাগরি ও সার্চসহ সবকিছু এখান থেকেই নিয়ন্ত্রণ করুন'
+                        : 'Organized into clean sections with instant search & guided toggles'}
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-emerald-700 dark:text-amber-400 shrink-0" />
+                </button>
+              )}
+            </div>
           </div>
+
+          {/* Wi-Fi Bazar Card Seller & Super Admin Analytics */}
+          {(wifiCardStats.totalCards > 0 || isMainSuperAdmin) && (
+            <div className="rounded-2xl bg-indigo-50/70 dark:bg-[#091322] border border-indigo-200 dark:border-indigo-900/70 p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display font-bold text-sm sm:text-base flex items-center gap-2 text-indigo-900 dark:text-indigo-200">
+                  <Wifi className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'Wi-Fi Bazar Card ড্যাশবোর্ড ও পরিসংখ্যান'
+                      : 'Wi-Fi Bazar Card Analytics'}
+                  </span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    startNewProduct();
+                    setFormData((prev) => ({
+                      ...prev,
+                      productType: 'wifi_bazar_card',
+                      category: 'Wi-Fi Bazar Card',
+                    }));
+                  }}
+                  className="min-h-[34px] px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'নতুন কার্ড যোগ' : 'Add Wi-Fi Card'}</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                <div className="p-3 rounded-xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950">
+                  <div className="text-slate-500 text-[11px]">{lang === 'bn' ? 'মোট কার্ড' : 'Total Cards'}</div>
+                  <div className="font-display font-bold text-lg font-mono-num mt-0.5">{wifiCardStats.totalCards}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950">
+                  <div className="text-slate-500 text-[11px]">{lang === 'bn' ? 'উপলব্ধ কোড' : 'Available Stock'}</div>
+                  <div className="font-display font-bold text-lg font-mono-num text-emerald-700 dark:text-emerald-400 mt-0.5">
+                    {wifiCardStats.availableStock}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950">
+                  <div className="text-slate-500 text-[11px]">{lang === 'bn' ? 'বিক্রিত কার্ড' : 'Sold Cards'}</div>
+                  <div className="font-display font-bold text-lg font-mono-num text-indigo-700 dark:text-indigo-300 mt-0.5">
+                    {wifiCardStats.soldCards}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950">
+                  <div className="text-slate-500 text-[11px]">{lang === 'bn' ? 'পেন্ডিং কার্ড / অর্ডার' : 'Pending'}</div>
+                  <div className="font-display font-bold text-lg font-mono-num text-amber-600 mt-0.5">
+                    {wifiCardStats.pendingCards} / {wifiCardStats.pendingOrders}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950">
+                  <div className="text-slate-500 text-[11px]">{lang === 'bn' ? 'কার্ড আয়' : 'Card Revenue'}</div>
+                  <div className="font-display font-bold text-lg font-mono-num text-emerald-800 dark:text-amber-400 mt-0.5">
+                    {formatBDT(wifiCardStats.revenue)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950">
+                  <div className="text-slate-500 text-[11px]">{lang === 'bn' ? 'কমিশন' : 'Commission'}</div>
+                  <div className="font-display font-bold text-lg font-mono-num mt-0.5">
+                    {formatBDT(wifiCardStats.commission)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Main Super Admin Activity Logs */}
+          {isMainSuperAdmin && activityLogs.length > 0 && (
+            <div className="rounded-2xl bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 p-4 space-y-2.5">
+              <div className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-between">
+                <span>{lang === 'bn' ? 'সিস্টেম অ্যাক্টিভিটি লগ (সর্বশেষ)' : 'Recent Activity Logs'}</span>
+                <span className="text-[11px] text-slate-400 font-mono-num">{activityLogs.length}</span>
+              </div>
+              <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 dark:divide-emerald-950/60 text-xs">
+                {activityLogs.slice(0, 10).map((log) => (
+                  <div key={log.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-semibold">{log.targetTitle || log.action}</span>
+                      {log.details && <span className="text-slate-500 ml-1.5">· {log.details}</span>}
+                      {log.actorName && <span className="text-emerald-700 dark:text-amber-400 ml-1.5">({log.actorName})</span>}
+                    </div>
+                    <span className="text-[11px] text-slate-400 shrink-0">
+                      {formatDateShort(log.createdAt, lang)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1872,25 +2626,59 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm truncate">{h.data.title}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-sm truncate">{h.data.title}</span>
+                      {isWifiCardProduct(h) && (
+                        <span className="px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 text-[10px] font-bold inline-flex items-center gap-1">
+                          <Wifi className="w-3 h-3" />
+                          <span>Wi-Fi Bazar Card</span>
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs text-slate-500 flex flex-wrap gap-x-2 mt-0.5">
-                      <span>{h.data.category}</span>
+                      <span>{getCategoryLabel(h.data.category, lang)}</span>
                       <span>·</span>
                       <span className="font-mono-num text-emerald-800 dark:text-amber-400 font-semibold">
                         {formatBDT(h.data.rent)}
                       </span>
+                      {isWifiCardProduct(h) && (
+                        <>
+                          {h.data.offerValidity && (
+                            <>
+                              <span>·</span>
+                              <span>{h.data.offerValidity}</span>
+                            </>
+                          )}
+                          <span>·</span>
+                          <span className="font-mono-num font-bold text-indigo-700 dark:text-indigo-300">
+                            {lang === 'bn'
+                              ? `কোড বাকি: ${Number(h.data.wifiCardMeta?.availableCount ?? h.data.stock) || 0}`
+                              : `Stock: ${Number(h.data.wifiCardMeta?.availableCount ?? h.data.stock) || 0}`}
+                          </span>
+                          <span>·</span>
+                          <span className={h.data.wifiCardStatus === 'inactive' ? 'text-rose-600 font-bold' : 'text-emerald-600 font-bold'}>
+                            {h.data.wifiCardStatus === 'inactive'
+                              ? lang === 'bn'
+                                ? 'Inactive'
+                                : 'Inactive'
+                              : lang === 'bn'
+                              ? 'Active'
+                              : 'Active'}
+                          </span>
+                        </>
+                      )}
                       {h.data.campaign11?.active && (
                         <>
                           <span>·</span>
                           <span className="text-rose-600 font-semibold">
-                            11.11 (-{h.data.campaign11.discount}
+                            {lang === 'bn' ? '১১.১১' : '11.11'} (-{h.data.campaign11.discount}
                             {h.data.campaign11.type === 'percent' ? '%' : '৳'})
                           </span>
                         </>
                       )}
                       <span>·</span>
                       <span className={h.data.status === 'approved' ? 'text-emerald-600' : 'text-amber-600'}>
-                        {h.data.status}
+                        {getPostStatusLabel(h.data.status, lang)}
                       </span>
                     </div>
                   </div>
@@ -1988,13 +2776,16 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                 }}
                 className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm font-medium"
               >
-                <option value="physical">Physical Product / Service</option>
-                {canAccessDigitalEditor && <option value="digital">Digital Product</option>}
-                <option value="liquid_weight">Liquid / Weight</option>
-                <option value="clothing_size">Clothing Size</option>
-                <option value="telecom">Telecom / Bundle</option>
-                <option value="vip_sim">VIP SIM</option>
-                <option value="data_package">Data Package</option>
+                <option value="physical">{getProductTypeLabel('physical', lang)}</option>
+                <option value="wifi_bazar_card">{getProductTypeLabel('wifi_bazar_card', lang)}</option>
+                {canAccessDigitalEditor && (
+                  <option value="digital">{getProductTypeLabel('digital', lang)}</option>
+                )}
+                <option value="liquid_weight">{getProductTypeLabel('liquid_weight', lang)}</option>
+                <option value="clothing_size">{getProductTypeLabel('clothing_size', lang)}</option>
+                <option value="telecom">{getProductTypeLabel('telecom', lang)}</option>
+                <option value="vip_sim">{getProductTypeLabel('vip_sim', lang)}</option>
+                <option value="data_package">{getProductTypeLabel('data_package', lang)}</option>
               </select>
             </div>
 
@@ -2104,11 +2895,122 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
               </div>
             )}
 
-            {/* General Category (Hidden automatically when Telecom / VIP SIM / Data Package is selected) */}
+            {/* Dedicated Wi-Fi Bazar Card Fields Box */}
+            {formData.productType === 'wifi_bazar_card' && (
+              <div className="sm:col-span-2 lg:col-span-3 p-4 rounded-2xl bg-indigo-50/75 dark:bg-indigo-950/30 border-2 border-indigo-300 dark:border-indigo-700/70 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-display font-bold text-sm text-indigo-900 dark:text-indigo-200">
+                    <Wifi className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>
+                      {lang === 'bn'
+                        ? 'Wi-Fi Bazar Card প্যাকেজ ও কার্ড লোগো'
+                        : 'Wi-Fi Bazar Card Package & Card Logo'}
+                    </span>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold">
+                    {!isMainSuperAdmin && !editingId
+                      ? lang === 'bn'
+                        ? 'মেইন সুপার এডমিনের অ্যাপ্রুভালের পর প্রকাশিত হবে'
+                        : 'Publishes after Main Super Admin Approval'
+                      : lang === 'bn'
+                      ? 'পেমেন্টের পর স্বয়ংক্রিয় কার্ড ডেলিভারি চালু'
+                      : 'Auto Card Delivery Active'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold mb-1 text-indigo-900 dark:text-indigo-200">
+                      {lang === 'bn' ? 'কার্ডের মেয়াদ (Validity) *' : 'Card Validity *'}
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.offerValidity || ''}
+                      onChange={(e) => setFormData({ ...formData, offerValidity: e.target.value })}
+                      placeholder={lang === 'bn' ? 'যেমন: ৩০ দিন / ৭ দিন / ২৪ ঘণ্টা' : 'e.g. 30 Days / 7 Days'}
+                      className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#071312] border border-indigo-200 dark:border-indigo-800 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1 text-indigo-900 dark:text-indigo-200">
+                      {lang === 'bn' ? 'ইন্টারনেট প্যাকেজ / ডাটা বিবরণ' : 'Internet Package / Data Details'}
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.wifiCardDataDetails || ''}
+                      onChange={(e) => setFormData({ ...formData, wifiCardDataDetails: e.target.value })}
+                      placeholder={lang === 'bn' ? 'যেমন: 50 Mbps আনলিমিটেড / 100 GB' : 'e.g. 50 Mbps Unlimited / 100 GB'}
+                      className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#071312] border border-indigo-200 dark:border-indigo-800 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1 text-indigo-900 dark:text-indigo-200">
+                      {lang === 'bn' ? 'কার্ড স্ট্যাটাস' : 'Card Status'}
+                    </label>
+                    <select
+                      value={formData.wifiCardStatus || 'active'}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          wifiCardStatus: e.target.value as 'active' | 'inactive',
+                        })
+                      }
+                      className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#071312] border border-indigo-200 dark:border-indigo-800 text-sm font-semibold"
+                    >
+                      <option value="active">{lang === 'bn' ? 'Active (বিক্রি চালু)' : 'Active'}</option>
+                      <option value="inactive">{lang === 'bn' ? 'Inactive (বিক্রি বন্ধ)' : 'Inactive'}</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Card Logo Quick Upload + Preview */}
+                <div className="p-3 rounded-xl bg-white dark:bg-[#0d1f1d] border border-indigo-200 dark:border-indigo-800/70 flex flex-wrap items-center gap-3">
+                  <div className="w-14 h-14 rounded-xl bg-indigo-50 dark:bg-[#071312] border border-indigo-200 dark:border-indigo-900 overflow-hidden flex items-center justify-center shrink-0">
+                    {imgText.split('\n').map((s) => s.trim()).filter(Boolean)[0] ? (
+                      <img
+                        src={imgText.split('\n').map((s) => s.trim()).filter(Boolean)[0]}
+                        alt="Card Logo"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <Wifi className="w-6 h-6 text-indigo-400" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-[200px]">
+                    <div className="text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                      {lang === 'bn' ? 'কার্ডের লোগো / ছবি আপলোড (JPG, PNG, WEBP)' : 'Card Logo / Image Upload (JPG, PNG, WEBP)'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {lang === 'bn'
+                        ? 'সুন্দর কার্ড লোগো দিন যাতে কাস্টমার শপে কার্ডটি সহজে চিনতে পারে।'
+                        : 'Upload a clean card logo or badge image for the storefront.'}
+                    </div>
+                  </div>
+                  <label
+                    className={`min-h-[38px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                      uploadingImages ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    {uploadingImages ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
+                    <span>{lang === 'bn' ? 'কার্ড লোগো আপলোড' : 'Upload Card Logo'}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/*"
+                      onChange={handleProductImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* General Category (Hidden automatically when Telecom / VIP SIM / Data Package / Wi-Fi Card is selected) */}
             {!(
               formData.productType === 'telecom' ||
               formData.productType === 'vip_sim' ||
-              formData.productType === 'data_package'
+              formData.productType === 'data_package' ||
+              formData.productType === 'wifi_bazar_card'
             ) && (
               <div>
                 <label className="block text-xs font-semibold mb-1">
@@ -2133,7 +3035,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                     : ['অন্যান্য']
                   ).map((cat) => (
                     <option key={cat} value={cat}>
-                      {cat}
+                      {getCategoryLabel(cat, lang)}
                     </option>
                   ))}
                 </select>
@@ -2189,23 +3091,25 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold mb-1">
-                {lang === 'bn' ? 'স্টক পরিমাণ' : 'Stock Qty'}
-              </label>
-              <input
-                type="number"
-                value={formData.stock ?? ''}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    stock: e.target.value === '' ? undefined : Number(e.target.value),
-                  })
-                }
-                placeholder="15"
-                className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm font-mono-num"
-              />
-            </div>
+            {formData.productType !== 'wifi_bazar_card' && (
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  {lang === 'bn' ? 'স্টক পরিমাণ' : 'Stock Qty'}
+                </label>
+                <input
+                  type="number"
+                  value={formData.stock ?? ''}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      stock: e.target.value === '' ? undefined : Number(e.target.value),
+                    })
+                  }
+                  placeholder="15"
+                  className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm font-mono-num"
+                />
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold mb-1">
@@ -2218,15 +3122,17 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                 }
                 className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm"
               >
-                <option value="regular">Regular Sale</option>
-                <option value="flash">Flash Sale</option>
+                <option value="regular">{lang === 'bn' ? 'রেগুলার সেল' : 'Regular Sale'}</option>
+                <option value="flash">{lang === 'bn' ? 'ফ্ল্যাশ সেল' : 'Flash Sale'}</option>
               </select>
             </div>
 
             {formData.saleType === 'flash' && (
               <>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Flash Price (৳)</label>
+                  <label className="block text-xs font-semibold mb-1">
+                    {lang === 'bn' ? 'ফ্ল্যাশ মূল্য (৳)' : 'Flash Price (৳)'}
+                  </label>
                   <input
                     type="number"
                     value={formData.flashPrice ? formData.flashPrice : ''}
@@ -2241,7 +3147,9 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Duration (Hours)</label>
+                  <label className="block text-xs font-semibold mb-1">
+                    {lang === 'bn' ? 'সময়সীমা (ঘণ্টা)' : 'Duration (Hours)'}
+                  </label>
                   <input
                     type="number"
                     value={formData.flashDuration ?? ''}
@@ -2258,8 +3166,9 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
               </>
             )}
 
-            {/* Physical & VIP SIM Shipping Fields (Hidden for Digital & No-Address Drive/Data Package) */}
+            {/* Physical & VIP SIM Shipping Fields (Hidden for Digital, Wi-Fi Card & No-Address Drive/Data Package) */}
             {formData.productType !== 'digital' &&
+              formData.productType !== 'wifi_bazar_card' &&
               formData.productType !== 'telecom' &&
               formData.productType !== 'data_package' && (
                 <>
@@ -2275,7 +3184,9 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold mb-1">Delivery Dhaka (৳)</label>
+                    <label className="block text-xs font-semibold mb-1">
+                      {lang === 'bn' ? 'ডেলিভারি ঢাকার ভেতরে (৳)' : 'Delivery Dhaka (৳)'}
+                    </label>
                     <input
                       type="number"
                       value={formData.deliveryChargeDhaka ?? ''}
@@ -2291,7 +3202,9 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold mb-1">Delivery Outside (৳)</label>
+                    <label className="block text-xs font-semibold mb-1">
+                      {lang === 'bn' ? 'ডেলিভারি ঢাকার বাহিরে (৳)' : 'Delivery Outside (৳)'}
+                    </label>
                     <input
                       type="number"
                       value={formData.deliveryChargeOutside ?? ''}
@@ -2329,7 +3242,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
               <div className="flex items-center gap-2 font-display font-bold text-sm text-rose-700 dark:text-rose-300">
                 <Flame className="w-4 h-4" />
                 <span>
-                  {siteSettings.campaign11Title || '১১.১১ মেগা ক্যাম্পেইন (11.11 Campaign)'} —{' '}
+                  {resolveCampaign11Title(siteSettings, lang)} —{' '}
                   {lang === 'bn' ? 'ডিসকাউন্ট অফার' : 'Discount Offer'}
                 </span>
               </div>
@@ -2381,8 +3294,12 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                     }
                     className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#071312] border border-rose-200 dark:border-rose-900 text-xs font-semibold"
                   >
-                    <option value="percent">পার্সেন্টেজ ছাড় (% OFF)</option>
-                    <option value="flat">ফিক্সড টাকা ছাড় (৳ OFF)</option>
+                    <option value="percent">
+                      {lang === 'bn' ? 'পার্সেন্টেজ ছাড় (% OFF)' : 'Percentage Discount (% OFF)'}
+                    </option>
+                    <option value="flat">
+                      {lang === 'bn' ? 'ফিক্সড টাকা ছাড় (৳ OFF)' : 'Fixed Amount Discount (৳ OFF)'}
+                    </option>
                   </select>
                 </div>
 
@@ -2480,8 +3397,8 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                   }
                   className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#071312] border border-amber-200 dark:border-amber-900 text-xs font-semibold"
                 >
-                  <option value="percent">% Percent OFF</option>
-                  <option value="fixed">৳ Fixed Taka OFF</option>
+                  <option value="percent">{lang === 'bn' ? 'পার্সেন্ট ছাড় (%)' : '% Percent OFF'}</option>
+                  <option value="fixed">{lang === 'bn' ? 'ফিক্সড টাকা ছাড় (৳)' : '৳ Fixed Taka OFF'}</option>
                 </select>
               </div>
               <div>
@@ -2511,8 +3428,22 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
             </div>
           </div>
 
-          {/* SMART VARIATIONS STUDIO (Adapts specifically to Clothing Sizes vs Liquid/Weight vs Other Types) */}
-          {(() => {
+          {/* WIFI BAZAR CARD VAULT STUDIO (MULTI-INPUT + BULK PASTE + TXT/CSV UPLOAD) */}
+          {formData.productType === 'wifi_bazar_card' && (
+            <WifiCardVaultStudio
+              editingId={editingId}
+              currentUid={userUid || ''}
+              lang={lang}
+              stagedCodes={stagedWifiCodes}
+              onChangeStagedCodes={setStagedWifiCodes}
+              onDraftCodesChange={setDraftWifiCodes}
+              resetDraftSeq={wifiDraftResetSeq}
+              onNotify={onNotify}
+            />
+          )}
+
+          {/* SMART VARIATIONS STUDIO (Hidden for Wi-Fi Bazar Card; Adapts to Clothing vs Liquid vs Others) */}
+          {formData.productType !== 'wifi_bazar_card' && (() => {
             const isClothingMode =
               formData.productType === 'clothing_size' || isClothingCategory(formData.category);
             const isLiquidMode =
@@ -2669,7 +3600,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                                 : 'bg-white dark:bg-[#0b1b19] border-violet-200 dark:border-violet-800 text-slate-700 dark:text-slate-200 hover:border-violet-500'
                             }`}
                           >
-                            + {sz}
+                            + {getVariationDisplayLabel(sz, lang)}
                           </button>
                         );
                       })}
@@ -2715,7 +3646,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                                 : 'bg-white dark:bg-[#0b1b19] border-cyan-200 dark:border-cyan-800 text-slate-700 dark:text-slate-200 hover:border-cyan-500'
                             }`}
                           >
-                            + {preset.label}
+                            + {getVariationDisplayLabel(preset.label, lang)}
                           </button>
                         );
                       })}
@@ -2749,7 +3680,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                                   setFormData({ ...formData, variations: next });
                                 }}
                                 className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center"
-                                title="Remove photo"
+                                title={lang === 'bn' ? 'ছবি সরান' : 'Remove photo'}
                               >
                                 <X className="w-2.5 h-2.5" />
                               </button>
@@ -2907,6 +3838,22 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                         }
                         className="w-full h-8 px-2.5 rounded-lg bg-slate-50/70 dark:bg-[#071312] border border-slate-200/70 dark:border-emerald-950 text-[11px] font-mono text-slate-600 dark:text-slate-300"
                       />
+
+                      {formData.campaign11?.active && Number(formData.campaign11.discount) > 0 && (
+                        <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
+                          {(() => {
+                            const varBase = Number(v.price) || Number(formData.rent) || 0;
+                            const disc = Number(formData.campaign11?.discount) || 0;
+                            const afterDisc =
+                              formData.campaign11?.type === 'percent'
+                                ? Math.max(0, Math.round(varBase - (varBase * disc) / 100))
+                                : Math.max(0, varBase - disc);
+                            return lang === 'bn'
+                              ? `১১.১১ ডিসকাউন্টের পর দাম: ${formatBDT(afterDisc)}`
+                              : `After 11.11 discount: ${formatBDT(afterDisc)}`;
+                          })()}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -2955,7 +3902,11 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
               rows={3}
               value={imgText}
               onChange={(e) => setImgText(e.target.value)}
-              placeholder="https://... (অথবা উপরের বাটনে ক্লিক করে গ্যালারি থেকে ছবি আপলোড করুন)"
+              placeholder={
+                lang === 'bn'
+                  ? 'https://... (অথবা উপরের বাটনে ক্লিক করে গ্যালারি থেকে ছবি আপলোড করুন)'
+                  : 'https://... (or click Upload Images above)'
+              }
               className="w-full p-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-xs font-mono"
             />
 
@@ -2987,7 +3938,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                           setImgText(lines.join('\n'));
                         }}
                         className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow"
-                        title="Remove image"
+                        title={lang === 'bn' ? 'ছবি সরান' : 'Remove image'}
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -2999,7 +3950,9 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label className="block text-xs font-semibold mb-1">YouTube Video Review URL</label>
+              <label className="block text-xs font-semibold mb-1">
+                {lang === 'bn' ? 'YouTube ভিডিও রিভিউ লিংক' : 'YouTube Video Review URL'}
+              </label>
               <input
                 type="url"
                 value={videoUrl}
@@ -3045,7 +3998,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                     onChange={(e) =>
                       setFormData({ ...formData, digitalExpiryHours: e.target.value })
                     }
-                    placeholder="Lifetime"
+                    placeholder={lang === 'bn' ? 'আজীবন' : 'Lifetime'}
                     className="w-24 h-8 px-2.5 rounded-lg bg-white dark:bg-[#071312] border border-emerald-300 dark:border-emerald-800 text-xs font-mono-num"
                   />
                 </div>
@@ -3126,7 +4079,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                             <button
                               type="button"
                               onClick={() => openExternalUrl(normalizeExternalUrl(dl.url))}
-                              title={dl.title || dl.label || 'Open Link'}
+                              title={dl.title || dl.label || (lang === 'bn' ? 'লিংক খুলুন' : 'Open Link')}
                               className="h-9 px-2.5 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-amber-300 text-[11px] font-semibold inline-flex items-center gap-1"
                             >
                               <ExternalLink className="w-3.5 h-3.5" />
@@ -3223,7 +4176,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                     type="text"
                     value={digitalSecret}
                     onChange={(e) => setDigitalSecret(e.target.value)}
-                    placeholder="Key / Password / Link"
+                    placeholder={lang === 'bn' ? 'কী / পাসওয়ার্ড / লিংক' : 'Key / Password / Link'}
                     className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#071312] border border-emerald-200 dark:border-emerald-900 text-xs"
                   />
                 </div>
@@ -3245,19 +4198,27 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
 
           <button
             type="submit"
-            className="min-h-[46px] px-6 rounded-xl bg-emerald-800 hover:bg-emerald-900 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 font-semibold text-sm"
+            disabled={savingProduct}
+            className="min-h-[46px] px-6 rounded-xl bg-emerald-800 hover:bg-emerald-900 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 font-semibold text-sm inline-flex items-center gap-2 disabled:opacity-60"
           >
-            {editingId
-              ? isMainSuperAdmin
+            {savingProduct && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>
+              {savingProduct
                 ? lang === 'bn'
-                  ? 'পরিবর্তন সেভ করুন'
-                  : 'Save Changes'
+                  ? 'সংরক্ষণ হচ্ছে...'
+                  : 'Saving...'
+                : editingId
+                ? isMainSuperAdmin
+                  ? lang === 'bn'
+                    ? 'পরিবর্তন সেভ করুন'
+                    : 'Save Changes'
+                  : lang === 'bn'
+                  ? 'এডিট রিকোয়েস্ট পাঠান (মেইন সুপার এডমিন)'
+                  : 'Request Edit Approval (Main Super Admin)'
                 : lang === 'bn'
-                ? 'এডিট রিকোয়েস্ট পাঠান (মেইন সুপার এডমিন)'
-                : 'Request Edit Approval (Main Super Admin)'
-              : lang === 'bn'
-              ? 'প্রকাশ করুন'
-              : 'Publish Product'}
+                ? 'প্রকাশ করুন'
+                : 'Publish Product'}
+            </span>
           </button>
         </form>
       )}
@@ -3303,7 +4264,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                       : 'bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950'
                   }`}
                 >
-                  {st}
+                  {getOrderStatusLabel(st, lang)}
                 </button>
               ))}
             </div>
@@ -3331,11 +4292,23 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                   ownerUser?.storeName ||
                   ownerUser?.name ||
                   orderProduct?.data?.ownerName ||
-                  (o.sellerId === 'admin' ? (lang === 'bn' ? 'অ্যাডমিন পোস্ট' : 'Admin Post') : 'Seller');
+                  (o.sellerId === 'admin'
+                    ? lang === 'bn'
+                      ? 'অ্যাডমিন পোস্ট'
+                      : 'Admin Post'
+                    : lang === 'bn'
+                    ? 'সেলার'
+                    : 'Seller');
                 const productTitle =
                   o.productTitle ||
                   orderProduct?.data?.title ||
-                  (o.isCart ? `${o.cartItems?.length || 0} Cart Items` : 'Order');
+                  (o.isCart
+                    ? lang === 'bn'
+                      ? `${o.cartItems?.length || 0}টি কার্ট পণ্য`
+                      : `${o.cartItems?.length || 0} Cart Items`
+                    : lang === 'bn'
+                    ? 'অর্ডার'
+                    : 'Order');
 
                 const copyOneField = async (val: string, label: string) => {
                   if (!val) return;
@@ -3378,7 +4351,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                           )}
                           {o.status === 'Pending' && (
                             <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
-                              PENDING
+                              {getOrderStatusLabel('Pending', lang)}
                             </span>
                           )}
                         </div>
@@ -3418,9 +4391,11 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                             </span>
                             <button
                               type="button"
-                              onClick={() => copyOneField(o.orderId, 'Order ID')}
+                              onClick={() =>
+                                copyOneField(o.orderId, lang === 'bn' ? 'অর্ডার আইডি' : 'Order ID')
+                              }
                               className="p-1 rounded hover:bg-slate-100 dark:hover:bg-emerald-950 text-slate-400 hover:text-emerald-700"
-                              title="Copy Order ID"
+                              title={lang === 'bn' ? 'অর্ডার আইডি কপি' : 'Copy Order ID'}
                             >
                               <Copy className="w-3 h-3" />
                             </button>
@@ -3436,7 +4411,8 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                           <div className="flex flex-wrap items-center gap-1.5 text-xs">
                             {o.selectedVariation?.label && (
                               <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950 text-emerald-900 dark:text-amber-300 font-bold">
-                                {lang === 'bn' ? 'সাইজ/প্যাক:' : 'Variant:'} {o.selectedVariation.label}
+                                {lang === 'bn' ? 'সাইজ/প্যাক:' : 'Variant:'}{' '}
+                                {getVariationDisplayLabel(o.selectedVariation.label, lang)}
                               </span>
                             )}
                             {!o.isCart && (
@@ -3463,7 +4439,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-[11px] font-bold">
                               <Tag className="w-3 h-3" />
                               <span>
-                                Coupon: {o.appliedPromoCode}
+                                {lang === 'bn' ? 'কুপন:' : 'Coupon:'} {o.appliedPromoCode}
                                 {o.promoDiscount ? ` (-${formatBDT(o.promoDiscount)})` : ''}
                               </span>
                             </div>
@@ -3475,17 +4451,40 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                         <div className="font-display font-bold text-lg text-emerald-800 dark:text-amber-400 font-mono-num">
                           {formatBDT(o.totalPrice)}
                         </div>
-                        <div
-                          className={`inline-block mt-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                            o.status === 'Delivered'
-                              ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
-                              : o.status === 'Cancelled'
-                              ? 'bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
-                              : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-                          }`}
-                        >
-                          {o.status}
-                        </div>
+                        {(() => {
+                          const isWifiOrder = orderContainsWifiCard(o, houses);
+                          const isWifiApproved =
+                            o.status === 'Delivered' ||
+                            Boolean(o.cardDeliveredAt && o.assignedCardCodes && o.assignedCardCodes.length > 0);
+                          const isWifiRejected =
+                            o.status === 'Cancelled' || o.cardDeliveryStatus === 'rejected';
+                          const badgeLabel = isWifiOrder
+                            ? isWifiApproved
+                              ? lang === 'bn'
+                                ? 'অ্যাপ্রুভড ✅'
+                                : 'Approved ✅'
+                              : isWifiRejected
+                              ? lang === 'bn'
+                                ? 'রিজেক্টেড ❌'
+                                : 'Rejected ❌'
+                              : lang === 'bn'
+                              ? 'অ্যাপ্রুভাল অপেক্ষমান'
+                              : 'Pending Approval'
+                            : getOrderStatusLabel(o.status, lang);
+                          return (
+                            <div
+                              className={`inline-block mt-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                isWifiApproved || (!isWifiOrder && o.status === 'Delivered')
+                                  ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
+                                  : isWifiRejected || (!isWifiOrder && o.status === 'Cancelled')
+                                  ? 'bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
+                                  : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              {badgeLabel}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
 
@@ -3512,7 +4511,9 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                             <div className="min-w-0 flex-1 text-xs">
                               <div className="font-semibold truncate">{ci.title}</div>
                               <div className="text-[11px] text-slate-500">
-                                {ci.variantLabel ? `${ci.variantLabel} · ` : ''}
+                                {ci.variantLabel
+                                  ? `${getVariationDisplayLabel(ci.variantLabel, lang)} · `
+                                  : ''}
                                 <span className="font-mono-num">
                                   ×{ci.quantity} · {formatBDT(ci.lineTotal)}
                                 </span>
@@ -3536,7 +4537,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                           type="button"
                           onClick={() => copyOneField(o.name, lang === 'bn' ? 'গ্রাহকের নাম' : 'Name')}
                           className="p-1.5 rounded-lg bg-white dark:bg-[#0b1b19] border border-slate-200 dark:border-emerald-900 text-slate-500 hover:text-emerald-700 shrink-0"
-                          title="Copy Name"
+                          title={lang === 'bn' ? 'নাম কপি' : 'Copy Name'}
                         >
                           <Copy className="w-3 h-3" />
                         </button>
@@ -3555,7 +4556,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                             copyOneField(o.phone, lang === 'bn' ? 'মোবাইল নাম্বার' : 'Phone')
                           }
                           className="p-1.5 rounded-lg bg-white dark:bg-[#0b1b19] border border-slate-200 dark:border-emerald-900 text-slate-500 hover:text-emerald-700 shrink-0"
-                          title="Copy Phone"
+                          title={lang === 'bn' ? 'ফোন কপি' : 'Copy Phone'}
                         >
                           <Copy className="w-3 h-3" />
                         </button>
@@ -3575,7 +4576,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                               copyOneField(o.message!, lang === 'bn' ? 'ঠিকানা' : 'Address')
                             }
                             className="p-1.5 rounded-lg bg-white dark:bg-[#0b1b19] border border-slate-200 dark:border-emerald-900 text-slate-500 hover:text-emerald-700 shrink-0"
-                            title="Copy Address"
+                            title={lang === 'bn' ? 'ঠিকানা কপি' : 'Copy Address'}
                           >
                             <Copy className="w-3 h-3" />
                           </button>
@@ -3588,10 +4589,14 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                             {lang === 'bn' ? 'পেমেন্ট:' : 'Payment:'}
                           </strong>{' '}
                           <span className="font-semibold">
-                            {o.paymentMethod}
-                            {o.paymentProvider ? ` (${o.paymentProvider})` : ''}
+                            {getPaymentMethodLabel(o.paymentMethod, lang)}
+                            {o.paymentProvider
+                              ? ` (${getPaymentProviderLabel(o.paymentProvider, lang)})`
+                              : ''}
                           </span>
-                          {o.senderNumber ? ` · Sender: ${o.senderNumber}` : ''}
+                          {o.senderNumber
+                            ? ` · ${lang === 'bn' ? 'সেন্ডার:' : 'Sender:'} ${o.senderNumber}`
+                            : ''}
                           {o.trxId ? ` · TrxID: ${o.trxId}` : ''}
                           {o.deliveryArea
                             ? ` · ${
@@ -3649,19 +4654,253 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                       </div>
                     )}
 
-                    {/* Action Toolbar: Status + Call + WhatsApp + Copy All + Demo Print + Delete */}
+                    {/* Wi-Fi Bazar Card Direct Approve / Reject + Quick Code Upload Panel */}
+                    {orderContainsWifiCard(o, houses) && (() => {
+                      const isDelivered = Boolean(
+                        (o.cardDeliveredAt && o.assignedCardCodes && o.assignedCardCodes.length > 0) ||
+                          o.status === 'Delivered'
+                      );
+                      const isRejected =
+                        !isDelivered && (o.status === 'Cancelled' || o.cardDeliveryStatus === 'rejected');
+                      const targetCards = getOrderWifiTargetHouses(o);
+                      const neededQty = Math.max(1, Number(o.quantity) || 1);
+                      const primaryCardStock = targetCards.reduce(
+                        (minStock, h) =>
+                          Math.min(
+                            minStock,
+                            Math.max(0, Number(h.data?.wifiCardMeta?.availableCount ?? h.data?.stock) || 0)
+                          ),
+                        targetCards.length > 0 ? Infinity : 0
+                      );
+                      const safeAvailableStock = Number.isFinite(primaryCardStock) ? primaryCardStock : 0;
+                      const isQuickOpen = quickUploadOrderId === o.orderId;
+
+                      return (
+                        <div className="p-3.5 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-800/70 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                              <Wifi className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                              <span>
+                                {lang === 'bn'
+                                  ? 'Wi-Fi Bazar Card — ডাইরেক্ট অ্যাপ্রুভ ও রিজেক্ট'
+                                  : 'Wi-Fi Bazar Card — Direct Approve / Reject'}
+                              </span>
+                              {o.cardValidity && (
+                                <span className="px-2 py-0.5 rounded-md bg-white dark:bg-[#071312] text-[10px] font-semibold">
+                                  {o.cardValidity}
+                                </span>
+                              )}
+                              {!isDelivered && !isRejected && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-mono-num font-bold ${
+                                    safeAvailableStock >= neededQty
+                                      ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300'
+                                      : 'bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300'
+                                  }`}
+                                >
+                                  {lang === 'bn'
+                                    ? `ভল্টে কোড: ${safeAvailableStock}টি`
+                                    : `Vault Stock: ${safeAvailableStock}`}
+                                </span>
+                              )}
+                            </div>
+
+                            {isDelivered ? (
+                              <span className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold inline-flex items-center gap-1">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>
+                                  {lang === 'bn'
+                                    ? `অ্যাপ্রুভড ও ডেলিভারি সম্পন্ন (${o.assignedCardCodes?.length || 1}টি কোড)`
+                                    : `Approved & Delivered (${o.assignedCardCodes?.length || 1} Code)`}
+                                </span>
+                              </span>
+                            ) : isRejected ? (
+                              <span className="px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 text-[11px] font-bold inline-flex items-center gap-1">
+                                <X className="w-3.5 h-3.5" />
+                                <span>{lang === 'bn' ? 'অর্ডার রিজেক্টেড' : 'Order Rejected'}</span>
+                              </span>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    deliveringOrderId === o.orderId ||
+                                    rejectingOrderId === o.orderId ||
+                                    quickUploadingOrder
+                                  }
+                                  onClick={() => handleDeliverWifiCardOrder(o)}
+                                  className="min-h-[36px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                                >
+                                  {deliveringOrderId === o.orderId ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Check className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>
+                                    {lang === 'bn' ? 'অ্যাপ্রুভ ও কার্ড দিন' : 'Approve & Deliver'}
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={
+                                    deliveringOrderId === o.orderId ||
+                                    rejectingOrderId === o.orderId ||
+                                    quickUploadingOrder
+                                  }
+                                  onClick={() => handleRejectWifiCardOrder(o)}
+                                  className="min-h-[36px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                                >
+                                  {rejectingOrderId === o.orderId ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <X className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{lang === 'bn' ? 'রিজেক্ট করুন' : 'Reject'}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    isQuickOpen
+                                      ? setQuickUploadOrderId(null)
+                                      : openQuickUploadForOrder(o)
+                                  }
+                                  className={`min-h-[36px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 ${
+                                    safeAvailableStock < neededQty || o.cardDeliveryStatus === 'out_of_stock'
+                                      ? 'bg-amber-500 border-amber-600 text-slate-950'
+                                      : 'bg-white dark:bg-[#071312] border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200'
+                                  }`}
+                                >
+                                  <Upload className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isQuickOpen
+                                      ? lang === 'bn'
+                                        ? 'বন্ধ করুন'
+                                        : 'Close Upload'
+                                      : lang === 'bn'
+                                      ? '+ কোড আপলোড'
+                                      : '+ Upload Code'}
+                                  </span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {!isDelivered && !isRejected && isQuickOpen && (
+                            <div className="p-3 rounded-xl bg-white dark:bg-[#071312] border border-indigo-200 dark:border-indigo-800 space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className="font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                                  <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
+                                  <span>
+                                    {lang === 'bn'
+                                      ? 'এখান থেকেই দ্রুত কার্ড কোড আপলোড ও অ্যাপ্রুভ করুন'
+                                      : 'Quick Upload Card Code(s) & Approve'}
+                                  </span>
+                                </span>
+                                {targetCards.length > 1 && (
+                                  <select
+                                    value={quickUploadHouseId || targetCards[0]?.id || ''}
+                                    onChange={(e) => setQuickUploadHouseId(e.target.value)}
+                                    className="h-8 px-2 rounded-lg bg-slate-50 dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-900 text-xs font-semibold"
+                                  >
+                                    {targetCards.map((tc) => (
+                                      <option key={tc.id} value={tc.id}>
+                                        {tc.data.title}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                              </div>
+                              <textarea
+                                rows={3}
+                                value={quickUploadCodesText}
+                                onChange={(e) => setQuickUploadCodesText(e.target.value)}
+                                placeholder={
+                                  lang === 'bn'
+                                    ? 'এখানে ১ বা একাধিক Wi-Fi কার্ড কোড লিখুন / পেস্ট করুন (প্রতি লাইনে ১টি)...'
+                                    : 'Paste 1 or more Wi-Fi card codes (one per line)...'
+                                }
+                                className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-900 text-xs font-mono"
+                              />
+                              <div className="flex flex-wrap justify-end gap-2">
+                                <button
+                                  type="button"
+                                  disabled={quickUploadingOrder || !quickUploadCodesText.trim()}
+                                  onClick={() => handleQuickUploadWifiCodesForOrder(o, false)}
+                                  className="min-h-[34px] px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                                >
+                                  {quickUploadingOrder ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Plus className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{lang === 'bn' ? 'শুধু কোড সেভ করুন' : 'Save Code Only'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    quickUploadingOrder ||
+                                    deliveringOrderId === o.orderId ||
+                                    !quickUploadCodesText.trim()
+                                  }
+                                  onClick={() => handleQuickUploadWifiCodesForOrder(o, true)}
+                                  className="min-h-[34px] px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                                >
+                                  {quickUploadingOrder || deliveringOrderId === o.orderId ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Check className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>
+                                    {lang === 'bn'
+                                      ? 'কোড আপলোড ও অ্যাপ্রুভ করুন'
+                                      : 'Upload Code & Approve'}
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {o.assignedCardCodes && o.assignedCardCodes.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {o.assignedCardCodes.map((codeVal, cIdx) => (
+                                <button
+                                  key={`${codeVal}-${cIdx}`}
+                                  type="button"
+                                  onClick={() =>
+                                    copyOneField(
+                                      codeVal,
+                                      lang === 'bn' ? 'ডেলিভার্ড কার্ড কোড' : 'Delivered card code'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#071312] border border-indigo-200 dark:border-indigo-800 text-xs font-mono font-bold inline-flex items-center gap-1.5"
+                                >
+                                  <span>{codeVal}</span>
+                                  <Copy className="w-3 h-3 text-indigo-600" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Action Toolbar: Status (non-Wi-Fi only) + Call + WhatsApp + Copy All + Demo Print + Delete */}
                     <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-emerald-950">
-                      <select
-                        value={o.status}
-                        onChange={(e) => handleOrderStatus(o, e.target.value)}
-                        className="h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-xs font-semibold"
-                      >
-                        <option value="Pending">Pending</option>
-                        <option value="Confirmed">Confirmed</option>
-                        <option value="Shipped">Shipped</option>
-                        <option value="Delivered">Delivered</option>
-                        <option value="Cancelled">Cancelled</option>
-                      </select>
+                      {!orderContainsWifiCard(o, houses) && (
+                        <select
+                          value={o.status}
+                          onChange={(e) => handleOrderStatus(o, e.target.value)}
+                          className="h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-xs font-semibold"
+                        >
+                          <option value="Pending">{getOrderStatusLabel('Pending', lang)}</option>
+                          <option value="Confirmed">{getOrderStatusLabel('Confirmed', lang)}</option>
+                          <option value="Shipped">{getOrderStatusLabel('Shipped', lang)}</option>
+                          <option value="Delivered">{getOrderStatusLabel('Delivered', lang)}</option>
+                          <option value="Cancelled">{getOrderStatusLabel('Cancelled', lang)}</option>
+                        </select>
+                      )}
 
                       <a
                         href={`tel:${o.phone}`}
@@ -3862,14 +5101,14 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                   onChange={(e) => setWithdrawMethod(e.target.value as 'bKash' | 'Nagad')}
                   className="h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm"
                 >
-                  <option value="bKash">bKash</option>
-                  <option value="Nagad">Nagad</option>
+                  <option value="bKash">{getPaymentProviderLabel('bKash', lang)}</option>
+                  <option value="Nagad">{getPaymentProviderLabel('Nagad', lang)}</option>
                 </select>
                 <input
                   type="text"
                   value={withdrawAcct}
                   onChange={(e) => setWithdrawAcct(e.target.value)}
-                  placeholder="Account Number"
+                  placeholder={lang === 'bn' ? 'একাউন্ট নাম্বার' : 'Account Number'}
                   className="h-10 px-3 rounded-xl bg-slate-50 dark:bg-[#071312] border border-slate-200 dark:border-emerald-900 text-sm font-mono-num"
                 />
               </div>
@@ -3903,7 +5142,8 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                       {w.userName} · <span className="font-mono-num">{formatBDT(w.amount)}</span>
                     </div>
                     <div className="text-xs text-slate-500">
-                      {w.method} ({w.account}) · {w.status} · {formatDateShort(w.timestamp, lang)}
+                      {getPaymentProviderLabel(w.method, lang)} ({w.account}) ·{' '}
+                      {getWithdrawalStatusLabel(w.status, lang)} · {formatDateShort(w.timestamp, lang)}
                     </div>
                   </div>
                   {isMainSuperAdmin && w.status === 'Pending' && (
@@ -3965,7 +5205,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                   >
                     <div className="space-y-1">
                       <div className="text-xs font-bold uppercase text-rose-600 dark:text-amber-400">
-                        {req.actionType.replace('_', ' ')}
+                        {getAdminActionTypeLabel(req.actionType, lang)}
                       </div>
                       <div className="font-semibold text-sm">{req.targetTitle}</div>
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -4028,10 +5268,37 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                   key={h.id}
                   className="bg-white dark:bg-[#0d1f1d] border border-slate-200 dark:border-emerald-950 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3"
                 >
-                  <div>
-                    <div className="font-semibold text-sm">{h.data.title}</div>
-                    <div className="text-xs text-slate-500">
-                      {h.data.category} · {formatBDT(h.data.rent)} · {h.data.ownerName}
+                  <div className="flex items-center gap-3 min-w-0">
+                    {getSafeImage(h) && (
+                      <img
+                        src={getSafeImage(h)}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="w-12 h-12 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-emerald-900"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-sm">{h.data.title}</span>
+                        {isWifiCardProduct(h) && (
+                          <span className="px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 text-[10px] font-bold">
+                            Wi-Fi Bazar Card
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {getCategoryLabel(h.data.category, lang)} · {formatBDT(h.data.rent)} ·{' '}
+                        {h.data.ownerName}
+                        {isWifiCardProduct(h) && h.data.offerValidity ? ` · ${h.data.offerValidity}` : ''}
+                        {isWifiCardProduct(h)
+                          ? ` · ${lang === 'bn' ? 'কোড:' : 'Codes:'} ${Number(h.data.wifiCardMeta?.availableCount ?? h.data.stock) || 0}`
+                          : ''}
+                      </div>
+                      {isWifiCardProduct(h) && h.data.wifiCardDataDetails && (
+                        <div className="text-[11px] text-indigo-700 dark:text-indigo-300 mt-0.5">
+                          {h.data.wifiCardDataDetails}
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="flex gap-2">
@@ -4095,7 +5362,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                       <span>{req.storeName}</span>
                     </div>
                     <div className="text-xs text-slate-500">
-                      {req.userName} · TrxID: {req.trxId || 'N/A'}
+                      {req.userName} · TrxID: {req.trxId || (lang === 'bn' ? 'নেই' : 'N/A')}
                     </div>
                   </div>
                   <div className="flex gap-2">
@@ -4367,7 +5634,13 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  openDirectChatWithUser(u.uid, u.storeName || u.name || u.email || 'User')
+                                  openDirectChatWithUser(
+                                    u.uid,
+                                    u.storeName ||
+                                      u.name ||
+                                      u.email ||
+                                      (lang === 'bn' ? 'ইউজার' : 'User')
+                                  )
                                 }
                                 className="px-2.5 py-1 rounded-lg bg-emerald-800 dark:bg-amber-500 text-white dark:text-slate-950 text-[10px] font-bold inline-flex items-center gap-1"
                               >
@@ -4524,7 +5797,7 @@ export const ControlCenterView: React.FC<ControlCenterViewProps> = ({
                 <div>
                   <div className="text-xs text-slate-500">{r.houseTitle}</div>
                   <div className="font-semibold text-sm flex items-center gap-2 mt-0.5">
-                    <span>{r.userName || 'Customer'}</span>
+                    <span>{r.userName || (lang === 'bn' ? 'কাস্টমার' : 'Customer')}</span>
                     <span className="text-amber-500 inline-flex items-center gap-0.5 text-xs">
                       <Star className="w-3 h-3 fill-current" />
                       {r.rating}

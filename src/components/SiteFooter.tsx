@@ -1,7 +1,14 @@
 import React from 'react';
 import { Mail, Phone, Settings } from 'lucide-react';
 import type { LangCode, SiteSettings } from '../types/marketplace';
-import { getWhatsAppUrl, openExternalUrl } from '../utils/i18n';
+import {
+  DEFAULT_BRAND_LOGO,
+  getWhatsAppUrl,
+  openExternalUrl,
+  resolveBrandLogo,
+  resolveFooterDesc,
+  resolveFooterSubtitle,
+} from '../utils/i18n';
 
 interface SiteFooterProps {
   siteSettings: SiteSettings;
@@ -22,16 +29,18 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
     return null;
   }
 
-  const logoSrc = (siteSettings.footerLogo || '/app-logo.png').trim() || '/app-logo.png';
+  const logoSrc = resolveBrandLogo(siteSettings.footerLogo || siteSettings.logo);
   const title = (siteSettings.footerTitle || siteSettings.appName || 'Amader Market').trim();
   const subtitle = (
-    siteSettings.footerSubtitle ||
+    resolveFooterSubtitle(siteSettings, lang) ||
     siteSettings.adminName ||
     'At Technology Ltd'
   ).trim();
   const description = (
-    siteSettings.footerDesc ||
-    '⏳ সীমিত সংখ্যক সেলার এডমিন নেওয়া হবে — দেরি না করে এখনই আবেদন করুন!'
+    resolveFooterDesc(siteSettings, lang) ||
+    (lang === 'bn'
+      ? '⏳ সীমিত সংখ্যক সেলার এডমিন নেওয়া হবে — দেরি না করে এখনই আবেদন করুন!'
+      : '⏳ Limited seller admin slots available — apply now before spots fill up!')
   ).trim();
   const copyrightText = (
     siteSettings.footerCopyright ||
@@ -63,8 +72,8 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
               referrerPolicy="no-referrer"
               onError={(e) => {
                 const img = e.currentTarget;
-                if (!img.src.endsWith('/app-logo.png')) {
-                  img.src = '/app-logo.png';
+                if (img.src !== DEFAULT_BRAND_LOGO) {
+                  img.src = DEFAULT_BRAND_LOGO;
                 }
               }}
               className="w-full h-full rounded-full object-cover"
@@ -350,7 +359,7 @@ export const FloatingWhatsappButton: React.FC<FloatingWhatsappProps> = ({
   return (
     <button
       type="button"
-      aria-label="WhatsApp Support"
+      aria-label={lang === 'bn' ? 'হোয়াটসঅ্যাপ সাপোর্ট' : 'WhatsApp Support'}
       title={
         lang === 'bn'
           ? 'সরাসরি WhatsApp কল/চ্যাট (টেনে যেকোনো জায়গায় রাখুন)'

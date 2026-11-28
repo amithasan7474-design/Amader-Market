@@ -6,6 +6,34 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+function getLatestMtimeMs(targetPath: string): number {
+  if (!fs.existsSync(targetPath)) return 0;
+  const stat = fs.statSync(targetPath);
+  if (!stat.isDirectory()) return stat.mtimeMs;
+  let maxMtime = stat.mtimeMs;
+  for (const entry of fs.readdirSync(targetPath, {withFileTypes: true})) {
+    const full = path.join(targetPath, entry.name);
+    const mtime = entry.isDirectory()
+      ? getLatestMtimeMs(full)
+      : fs.existsSync(full)
+      ? fs.statSync(full).mtimeMs
+      : 0;
+    if (mtime > maxMtime) maxMtime = mtime;
+  }
+  return maxMtime;
+}
+
+function getLatestSourceMtimeMs(rootDir: string): number {
+  const candidates = [
+    path.resolve(rootDir, 'src'),
+    path.resolve(rootDir, 'index.html'),
+    path.resolve(rootDir, 'package.json'),
+    path.resolve(rootDir, 'vite.singlefile.config.ts'),
+    path.resolve(rootDir, 'vite.config.ts'),
+  ];
+  return candidates.reduce((acc, p) => Math.max(acc, getLatestMtimeMs(p)), 0);
+}
+
 export default defineConfig(() => {
   return {
     plugins: [
@@ -53,6 +81,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2}'],
+          globIgnores: ['**/single-index.html'],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           runtimeCaching: [
             {
@@ -104,7 +133,7 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs still resolve
+      // Copies src/assets into dist/ so root-relative URLs still resolve, plus single-file index.html
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -117,6 +146,10 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          const singleOut = path.resolve(__dirname, 'dist-single/index.html');
+          if (fs.existsSync(distDir) && fs.existsSync(singleOut)) {
+            fs.copyFileSync(singleOut, path.resolve(distDir, 'single-index.html'));
           }
         },
       },
@@ -165,6 +198,45 @@ export default defineConfig(() => {
                 // fallback to next if git archive fails
               }
             }
+            if (urlPath === '/single-index.html' || urlPath === '/download/index.html') {
+              try {
+                const singlePath = path.resolve(__dirname, 'dist-single/index.html');
+                const fallbackDist = path.resolve(__dirname, 'dist/single-index.html');
+                const latestSrcMtime = getLatestSourceMtimeMs(__dirname);
+                const singleMtime = fs.existsSync(singlePath)
+                  ? fs.statSync(singlePath).mtimeMs
+                  : 0;
+
+                if (!fs.existsSync(singlePath) || latestSrcMtime > singleMtime) {
+                  execFileSync('npx', ['vite', 'build', '--config', 'vite.singlefile.config.ts'], {
+                    cwd: __dirname,
+                    maxBuffer: 50 * 1024 * 1024,
+                  });
+                  const distDir = path.resolve(__dirname, 'dist');
+                  if (fs.existsSync(distDir) && fs.existsSync(singlePath)) {
+                    fs.copyFileSync(singlePath, fallbackDist);
+                  }
+                }
+
+                const targetPath = fs.existsSync(singlePath)
+                  ? singlePath
+                  : fs.existsSync(fallbackDist)
+                  ? fallbackDist
+                  : '';
+                if (targetPath && fs.existsSync(targetPath)) {
+                  const htmlBuf = fs.readFileSync(targetPath);
+                  res.statusCode = 200;
+                  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+                  res.setHeader('Content-Disposition', 'attachment; filename="index.html"');
+                  res.setHeader('Content-Length', String(htmlBuf.length));
+                  res.setHeader('Cache-Control', 'no-store');
+                  res.end(htmlBuf);
+                  return;
+                }
+              } catch {
+                // fallback
+              }
+            }
             next();
           });
         },
@@ -209,6 +281,25 @@ export default defineConfig(() => {
                 return;
               } catch {
                 // fallback to next if git archive fails
+              }
+            }
+            if (urlPath === '/single-index.html' || urlPath === '/download/index.html') {
+              const singlePath = path.resolve(__dirname, 'dist-single/index.html');
+              const fallbackDist = path.resolve(__dirname, 'dist/single-index.html');
+              const targetPath = fs.existsSync(singlePath)
+                ? singlePath
+                : fs.existsSync(fallbackDist)
+                ? fallbackDist
+                : '';
+              if (targetPath && fs.existsSync(targetPath)) {
+                const htmlBuf = fs.readFileSync(targetPath);
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'text/html; charset=utf-8');
+                res.setHeader('Content-Disposition', 'attachment; filename="index.html"');
+                res.setHeader('Content-Length', String(htmlBuf.length));
+                res.setHeader('Cache-Control', 'no-store');
+                res.end(htmlBuf);
+                return;
               }
             }
             next();
